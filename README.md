@@ -11,6 +11,16 @@
 
 轻监控是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。
 
+## 界面预览
+
+**菜单栏**
+
+![菜单栏中的 CPU 使用率、内存压力色点和上下行网速](docs/screenshots/menu-bar.png)
+
+**点击展开后**
+
+<img src="docs/screenshots/monitor-panel.png" alt="展开面板中的 CPU 温度、风扇转速、磁盘容量、网速曲线和应用占用区域" width="340">
+
 ## 构建与运行
 
 需要 macOS 14 或更高版本，以及包含 Swift、Clang 和 macOS SDK 的 Xcode 或 Xcode Command Line Tools。在仓库根目录运行以下命令。
