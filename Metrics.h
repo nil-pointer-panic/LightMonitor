@@ -1,0 +1,14 @@
+#pragma once
+#include <stdint.h>
+double sensor_value(const char *key);
+typedef void (*NetVisitor)(const char *, uint64_t, uint64_t, void *);
+int network_counters(NetVisitor visitor, void *context);
+typedef struct {
+    uint64_t footprint, cpu_ticks, start_ticks;
+    int readable;
+} ProcessUsage;
+typedef void (*ProcessVisitor)(int, int, const char *, ProcessUsage, void *);
+void process_samples(ProcessVisitor visitor, void *context);
+
+typedef struct { uint32_t user, system, nice, idle; } CPUCounts;
+int cpu_counts(CPUCounts *output);

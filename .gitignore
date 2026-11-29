@@ -1,0 +1,15 @@
+# 本地开发与性能采样
+/work/
+
+# 编译产物
+/build/
+.build/
+DerivedData/
+*.app/
+*.dSYM/
+*.o
+
+# macOS 与 Xcode 用户文件
+.DS_Store
+xcuserdata/
+*.xcuserstate

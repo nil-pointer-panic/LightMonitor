@@ -1,0 +1,370 @@
+import SwiftUI
+import AppKit
+
+enum DetailDemand { case none, hardware, cpu, memory }
+enum Page { case system, residue }
+enum Ranking { case cpu, memory, disk }
+
+final class PanelState: ObservableObject {
+    @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
+    @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
+    @Published var tipX: CGFloat = 170
+    var detailChanged: (() -> Void)?
+    var detailDemand: DetailDemand {
+        switch (page, ranking) {
+        case (.system, .cpu): return .cpu
+        case (.system, .memory): return .memory
+        case (.system, .disk): return .hardware
+        case (.residue, _): return .none
+        }
+    }
+    @Published var hardware: Hardware?
+    @Published var pressure: Pressure = .unknown
+    @Published var capacitySnapshot: CapacitySnapshot?
+    @Published var capacityInterval = CapacityInterval.daily
+    @Published var capacityFailed = false
+    var volume: VolumeUsage? { capacitySnapshot?.usage }
+    var changeCapacityInterval: ((CapacityInterval) -> Void)?
+    var refreshCapacity: (() -> Void)?
+    @Published var history: [Rate?] = []
+    @Published var apps: [AppUsage] = []
+    @Published var packages: [DiskApp] = []
+    @Published var scanning = false
+    @Published var scanned = false
+    @Published var reviews: [Review] = []
+    @Published var selection = Set<Residue>()
+    @Published var cleaning = false
+    @Published var watcherEnabled = true
+    @Published var watcherReadFailed = false
+    var changeWatcherEnabled: ((Bool) -> Void)?
+    var watcherStatus: String {
+        guard watcherEnabled else { return "已关闭" }
+        if !reviews.isEmpty { return "待确认 \(reviews.count) 项" }
+        return watcherReadFailed ? "目录暂不可读" : "已开启"
+    }
+    @Published var result = ""
+    var scan: (() -> Void)?
+    var trash: (() -> Void)?
+    var rate: Rate? { history.last ?? nil }
+
+    func keepSelected() {
+        guard !cleaning, !selection.isEmpty else { return }
+        finishSelection(selection, message: "已保留 \(selection.count) 项。")
+    }
+
+    func finishSelection(_ handled: Set<Residue>, message: String) {
+        guard !reviews.isEmpty else { return }
+        reviews[0].files.removeAll { handled.contains($0) }
+        if reviews[0].files.isEmpty { reviews.removeFirst() }
+        selection.removeAll()
+        result = message
+    }
+}
+
+private let surface = Color(red: 0.142, green: 0.148, blue: 0.191)
+private let rule = Color.white.opacity(0.10)
+private let quiet = Color(red: 0.64, green: 0.65, blue: 0.70)
+private let amber = Color(red: 1.0, green: 0.69, blue: 0.13)
+private let upload = Color(red: 0.19, green: 0.60, blue: 1.0)
+private let download = Color(red: 0.06, green: 0.84, blue: 0.65)
+
+private func capacity(_ size: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: size, countStyle: .decimal)
+}
+
+private struct TrafficPlot: View {
+    let history: [Rate?]
+    var body: some View {
+        Canvas { context, size in
+            let ceiling = max(1024, history.compactMap { $0 }.map { max($0.up, $0.down) }.max() ?? 0)
+            for isUp in [true, false] {
+                let color = isUp ? upload : download
+                var segment: [CGPoint] = []
+                func stroke() {
+                    guard let first = segment.first, let last = segment.last else { return }
+                    var line = Path()
+                    line.move(to: first)
+                    for point in segment.dropFirst() { line.addLine(to: point) }
+                    var area = line
+                    area.addLine(to: CGPoint(x: last.x, y: size.height))
+                    area.addLine(to: CGPoint(x: first.x, y: size.height))
+                    area.closeSubpath()
+                    context.fill(area, with: .color(color.opacity(0.19)))
+                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    if segment.count == 1 { context.fill(Path(ellipseIn: CGRect(x: first.x - 1, y: first.y - 1, width: 2, height: 2)), with: .color(color)) }
+                    segment.removeAll(keepingCapacity: true)
+                }
+                for (i, sample) in history.enumerated() {
+                    guard let sample else { stroke(); continue }
+                    let x = 1 + CGFloat(30 - history.count + i) / 29 * (size.width - 2)
+                    let y = size.height - 2 - (isUp ? sample.up : sample.down) / ceiling * (size.height - 6)
+                    segment.append(CGPoint(x: x, y: y))
+                }
+                stroke()
+            }
+        }
+        .accessibilityLabel("最近一分钟的上传和下载速率，共用纵轴")
+    }
+}
+
+struct AnchoredPanelContent: View {
+    @ObservedObject var state: PanelState
+    var body: some View {
+        VStack(spacing: 0) {
+            Path { path in
+                path.move(to: CGPoint(x: state.tipX - 9, y: 10))
+                path.addLine(to: CGPoint(x: state.tipX, y: 0))
+                path.addLine(to: CGPoint(x: state.tipX + 9, y: 10))
+                path.closeSubpath()
+            }.fill(surface).frame(height: 10).accessibilityHidden(true)
+            MonitorPanel(state: state).clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct MonitorPanel: View {
+    @AppStorage("memoryRankingAsPercent") private var memoryAsPercent = false
+    private let physicalMemory = ProcessInfo.processInfo.physicalMemory
+    private func memoryValue(_ bytes: UInt64) -> String {
+        guard memoryAsPercent else { return capacity(Int64(bytes)) }
+        guard physicalMemory > 0 else { return "—" }
+        let percent = 100 * Double(bytes) / Double(physicalMemory)
+        if bytes > 0 && percent < 0.1 { return "< 0.1%" }
+        return String(format: "%.1f%%", percent)
+    }
+    @ObservedObject var state: PanelState
+    private var temperature: String { state.hardware?.temperature.map { String(format: "%.0f°C", $0) } ?? "—" }
+    private var rpm: String {
+        guard let fans = state.hardware?.fans else { return "—" }
+        return fans.isEmpty ? "无风扇" : fans.map { $0.map { String(format: "%.0f", $0) } ?? "—" }.joined(separator: " / ")
+    }
+    private var diskPercent: String {
+        state.volume.map { String(format: "%.0f%%", Double($0.used) / Double($0.total) * 100) } ?? "—"
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            if state.page == .system {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            sectionTitle("系统监控")
+                            overview { category in
+                                state.ranking = category
+                                scroll.scrollTo("ranking", anchor: .top)
+                            }
+                            Rectangle().fill(rule).frame(height: 1)
+                            sectionTitle("应用占用").id("ranking")
+                            ranking
+                        }
+                    }
+                }
+            } else {
+                Button { state.page = .system } label: {
+                    Label("返回监控", systemImage: "chevron.left")
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                }
+                Rectangle().fill(rule).frame(height: 1)
+                residues.frame(maxHeight: .infinity, alignment: .topLeading)
+            }
+            HStack {
+                Image(systemName: "cpu").foregroundStyle(quiet)
+                Text(state.hardware?.chip ?? "CPU").foregroundStyle(quiet)
+                Spacer()
+                Button("活动监视器") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+                }
+                Spacer()
+                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.help("退出轻监控").accessibilityLabel("退出轻监控")
+            }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
+             .frame(height: 34).background(Color.white.opacity(0.055))
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+         .background(surface).foregroundStyle(Color.white).buttonStyle(.plain)
+         .environment(\.colorScheme, .dark)
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title).font(.system(size: 14, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 16).padding(.top, 14)
+    }
+
+    private func metric(_ value: String, _ label: String, color: Color = .white) -> some View {
+        VStack(spacing: 7) {
+            Text(value).font(.system(size: 22, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
+                .foregroundStyle(color)
+            Text(label).font(.system(size: 12)).foregroundStyle(quiet)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private func overview(selectRanking: @escaping (Ranking) -> Void) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                metric(temperature, "CPU 温度", color: Color(red: 1, green: 0.51, blue: 0.32))
+                metric(rpm, "风扇转速 · RPM")
+                metric(diskPercent, "磁盘占用")
+            }.padding(.vertical, 15)
+            Rectangle().fill(rule).frame(height: 1)
+            HStack(spacing: 8) {
+                Image(systemName: "internaldrive").frame(width: 17).foregroundStyle(quiet)
+                if let v = state.volume {
+                    Text("可用 ").foregroundStyle(quiet) + Text(gb(v.free)) + Text(" / 共 ").foregroundStyle(quiet) + Text(gb(v.total))
+                } else { Text("磁盘容量暂不可读").foregroundStyle(quiet) }
+                Spacer()
+                Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(upload)
+            }.font(.system(size: 12)).padding(.top, 12)
+            HStack(spacing: 10) {
+                Image(systemName: "globe").frame(width: 17).foregroundStyle(quiet)
+                network(state.rate?.up, symbol: "arrow.up.to.line", tint: upload, label: "上传")
+                network(state.rate?.down, symbol: "arrow.down.to.line", tint: download, label: "下载")
+                Spacer()
+                Text("近 1 分钟").font(.system(size: 10)).foregroundStyle(quiet)
+            }.padding(.top, 9)
+            TrafficPlot(history: state.history).frame(height: 42).padding(.vertical, 7)
+            HStack(spacing: 8) {
+                tile("内存压力", symbol: "memorychip", value: state.pressure.name, tint: Color(nsColor: state.pressure.color)) {
+                    selectRanking(.memory)
+                }
+                tile("卸载嗅探", symbol: "trash", value: state.watcherStatus,
+                     tint: watcherTint) { state.page = .residue }
+            }.padding(.bottom, 11)
+        }.padding(.horizontal, 16)
+    }
+
+    private var watcherTint: Color {
+        guard state.watcherEnabled else { return quiet }
+        if state.watcherReadFailed || !state.reviews.isEmpty { return amber }
+        return Color(nsColor: .systemGreen)
+    }
+
+    private func gb(_ bytes: Int64) -> String { String(format: "%.0f GB", Double(bytes) / 1e9) }
+    private func network(_ bytes: Double?, symbol: String, tint: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).foregroundStyle(tint).fontWeight(.bold)
+            Text(speed(bytes)).monospacedDigit()
+        }.font(.system(size: 12)).accessibilityElement(children: .ignore).accessibilityLabel(label + " " + speed(bytes))
+    }
+
+    private func tile(_ title: String, symbol: String, value: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack { Image(systemName: symbol).foregroundStyle(quiet); Text(title).fontWeight(.semibold); Spacer() }
+                HStack { Circle().fill(tint).frame(width: 5, height: 5); Text(value); Spacer(); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(quiet) }
+                    .foregroundStyle(tint)
+            }.font(.system(size: 12)).padding(9)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.025)))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(rule))
+            .contentShape(Rectangle())
+        }
+    }
+
+    private var ranking: some View {
+        VStack(spacing: 9) {
+            HStack {
+                Picker("应用占用", selection: $state.ranking) {
+                    Text("CPU").tag(Ranking.cpu)
+                    Text("内存").tag(Ranking.memory)
+                    Text("磁盘").tag(Ranking.disk)
+                }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer()
+                if state.ranking == .disk {
+                    Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }.disabled(state.scanning)
+                } else if state.ranking == .memory {
+                    Picker("内存显示单位", selection: $memoryAsPercent) {
+                        Text("数值").tag(false)
+                        Text("百分比").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                     .help("百分比为应用物理内存足迹占本机物理内存的比例")
+                } else { Text("整机 CPU 占比").foregroundStyle(quiet) }
+            }.font(.caption)
+            if state.ranking == .disk {
+                HStack(spacing: 8) {
+                    Text("容量更新").foregroundStyle(quiet)
+                    Picker("容量更新", selection: Binding(get: { state.capacityInterval }, set: { state.changeCapacityInterval?($0) })) {
+                        ForEach(CapacityInterval.allCases, id: \.self) { interval in
+                            Text(interval.title).tag(interval)
+                        }
+                    }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                }.font(.caption)
+                HStack {
+                    if let snapshot = state.capacitySnapshot {
+                        Text("可用 " + gb(snapshot.usage.free))
+                        Spacer()
+                        Text(snapshot.date.formatted(.dateTime.month().day().hour().minute().second()))
+                            .help("上次成功更新容量的时间")
+                    }
+                    if state.capacityFailed { Text("读取失败").foregroundStyle(amber) }
+                    Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(upload)
+                }.font(.caption2).foregroundStyle(quiet)
+            }
+            LazyVStack(spacing: 0) {
+                if state.ranking == .cpu {
+                    ForEach(state.apps) { app in
+                        row(app.name, String(format: "%.1f%%", app.cpuPercent ?? 0), path: app.path)
+                    }
+                    if state.apps.isEmpty { Text("正在采样 CPU…").foregroundStyle(quiet).padding() }
+                } else if state.ranking == .memory {
+                    ForEach(state.apps) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
+                    if state.apps.isEmpty { Text("等待读取应用内存").foregroundStyle(quiet).padding() }
+                } else {
+                    ForEach(state.packages) { app in
+                        row(app.url.deletingPathExtension().lastPathComponent, (app.partial ? "部分 " : "") + (app.bytes.map(capacity) ?? "—"), path: app.url.path)
+                    }
+                    if state.packages.isEmpty { Text(state.scanning ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(quiet).padding() }
+                }
+            }
+        }.padding(14)
+         .onAppear { if state.ranking == .disk && !state.scanned { state.scan?() } }
+         .onChange(of: state.ranking) { _, r in if r == .disk && !state.scanned { state.scan?() } }
+    }
+    private func row(_ name: String, _ amount: String, path: String) -> some View {
+        HStack { Text(name).lineLimit(1); Spacer(); Text(amount).monospacedDigit().foregroundStyle(quiet) }
+            .font(.system(size: 12)).padding(.vertical, 7).overlay(alignment: .bottom) { Rectangle().fill(rule).frame(height: 0.5) }.help(path)
+    }
+
+    @ViewBuilder private var residues: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("卸载嗅探", isOn: Binding(get: { state.watcherEnabled }, set: { state.changeWatcherEnabled?($0) }))
+                .toggleStyle(.switch).font(.headline)
+            Divider()
+            Text("卸载残留").font(.headline)
+            if let review = state.reviews.first {
+                Text(review.app.name)
+                HStack {
+                    Toggle("全选", isOn: Binding(get: {
+                        state.selection.count == review.files.count
+                    }, set: { selectAll in
+                        state.selection = selectAll ? Set(review.files) : []
+                    })).toggleStyle(.checkbox)
+                    Spacer()
+                    Text("已选 \(state.selection.count) / \(review.files.count) 项")
+                        .font(.caption).foregroundStyle(quiet)
+                }
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        ForEach(review.files) { file in
+                            Toggle(isOn: Binding(get: { state.selection.contains(file) }, set: {
+                                if $0 { state.selection.insert(file) } else { state.selection.remove(file) }
+                            })) { Text((file.url.path as NSString).abbreviatingWithTildeInPath).font(.caption).fixedSize(horizontal: false, vertical: true) }
+                            .toggleStyle(.checkbox)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Button("保留") { state.keepSelected() }.buttonStyle(.bordered)
+                        .help("忽略所选项目，保留原文件")
+                    Spacer()
+                    Button("删除") { state.trash?() }.buttonStyle(.borderedProminent)
+                        .help("将所选项目移到废纸篓")
+                }.disabled(state.selection.isEmpty)
+            } else {
+                Text("暂无待确认的文件").foregroundStyle(quiet)
+            }
+            if !state.result.isEmpty { ScrollView { Text(state.result).font(.caption).textSelection(.enabled) }.frame(maxHeight: 65) }
+            Spacer(minLength: 0)
+        }.disabled(state.cleaning).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+    }
+}
