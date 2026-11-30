@@ -67,39 +67,40 @@ final class PanelState: ObservableObject {
 private struct PanelPalette {
     let isDark: Bool
 
-    var foreground: Color { isDark ? .white : Color(red: 0.12, green: 0.13, blue: 0.17) }
+    var foreground: Color { isDark ? .white : Color(white: 0.10) }
     var surface: Color {
-        isDark ? Color(red: 0.142, green: 0.148, blue: 0.191) : .white
+        isDark ? Color(red: 28 / 255, green: 29 / 255, blue: 32 / 255) : .white
     }
-    var rule: Color { foreground.opacity(0.10) }
-    var footer: Color { foreground.opacity(isDark ? 0.055 : 0.024) }
-    var tile: Color { foreground.opacity(isDark ? 0.025 : 0.014) }
-    var frostedTint: Color { surface.opacity(isDark ? 0.20 : 0.64) }
-    var quiet: Color {
-        isDark ? Color(red: 0.64, green: 0.65, blue: 0.70) : Color(red: 0.33, green: 0.35, blue: 0.42)
+    var glassWash: LinearGradient {
+        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.76),
+                                surface.opacity(isDark ? 0.56 : 0.60)],
+                       startPoint: .top, endPoint: .bottom)
     }
+    var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }
+    var rule: Color { foreground.opacity(isDark ? 0.15 : 0.12) }
+    var stripe: Color { foreground.opacity(isDark ? 0.055 : 0.035) }
+    var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.32) }
     var amber: Color {
         isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
     }
     var upload: Color {
-        isDark ? Color(red: 0.19, green: 0.60, blue: 1.0) : Color(red: 0.0, green: 0.33, blue: 0.76)
+        isDark ? Color(red: 0.44, green: 0.76, blue: 1.0) : Color(red: 0.0, green: 0.29, blue: 0.65)
     }
     var download: Color {
-        isDark ? Color(red: 0.06, green: 0.84, blue: 0.65) : Color(red: 0.0, green: 0.45, blue: 0.35)
+        isDark ? Color(red: 0.37, green: 0.87, blue: 0.72) : Color(red: 0.0, green: 0.36, blue: 0.28)
     }
     var temperature: Color {
         isDark ? Color(red: 1.0, green: 0.51, blue: 0.32) : Color(red: 0.72, green: 0.26, blue: 0.12)
     }
     var success: Color {
-        isDark ? Color(nsColor: .systemGreen) : Color(red: 0.10, green: 0.47, blue: 0.23)
+        isDark ? Color(red: 0.49, green: 0.86, blue: 0.58) : Color(red: 0.06, green: 0.37, blue: 0.17)
     }
 
     func pressure(_ pressure: Pressure) -> Color {
-        if isDark { return Color(nsColor: pressure.color) }
         switch pressure {
         case .normal: return success
         case .warning: return amber
-        case .critical: return Color(red: 0.75, green: 0.16, blue: 0.19)
+        case .critical: return isDark ? Color(red: 1.0, green: 0.59, blue: 0.56) : Color(red: 0.67, green: 0.13, blue: 0.16)
         case .unknown: return quiet
         }
     }
@@ -187,50 +188,35 @@ struct AnchoredPanelContent: View {
 
     var body: some View {
         let shape = AnchoredPanelShape(tipX: state.tipX)
-        let content = MonitorPanel(state: state)
+        MonitorPanel(state: state)
             .padding(.top, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(shape)
-
-        if reduceTransparency {
-            content.background { shape.fill(palette.surface) }
-        } else {
-            glassPanel(content.background {
-                if !palette.isDark {
-                    // A white glass tint still responds to the desktop. Keep the
-                    // reading surface solid and leave the native glass rim visible.
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.white)
-                        .padding(.horizontal, 4)
-                        .padding(.top, 14)
-                        .padding(.bottom, 4)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }, shape: shape)
-        }
-    }
-
-    @ViewBuilder
-    private func glassPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
-#if LIGHTMONITOR_LIQUID_GLASS
-        if #available(macOS 26.0, *) {
-            let material: Glass = palette.isDark ? .regular : .regular.tint(.white.opacity(0.60))
-            content.background {
-                Color.clear.glassEffect(material, in: shape)
+            .background {
+                panelBackground(in: shape)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-        } else {
-            frostedPanel(content, shape: shape)
-        }
-#else
-        frostedPanel(content, shape: shape)
-#endif
     }
 
-    private func frostedPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
-        content.background { shape.fill(palette.frostedTint) }
+    @ViewBuilder
+    private func panelBackground(in shape: AnchoredPanelShape) -> some View {
+        if reduceTransparency {
+            shape.fill(palette.surface)
+        } else {
+            // Keep the same translucent wash from the arrow to the foot of the panel.
+            // On older systems StatusPanel supplies the blur behind this view.
+            let wash = shape.fill(palette.glassWash)
+#if LIGHTMONITOR_LIQUID_GLASS
+            if #available(macOS 26.0, *) {
+                wash.glassEffect(.regular, in: shape)
+            } else {
+                wash
+            }
+#else
+            wash
+#endif
+        }
     }
 }
 
@@ -295,7 +281,6 @@ struct MonitorPanel: View {
             }
             if updater.noticeTag != nil || !updater.message.isEmpty {
                 updateNotice
-                Rectangle().fill(palette.rule).frame(height: 1)
             }
             HStack {
                 Image(systemName: "cpu").foregroundStyle(palette.quiet)
@@ -310,7 +295,9 @@ struct MonitorPanel: View {
                 Spacer()
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.disabled(updater.installing).help("退出LightMonitor").accessibilityLabel("退出LightMonitor")
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
-             .frame(height: 34).background(palette.footer)
+             .frame(height: 34)
+             .background(palette.stripe)
+             .overlay(alignment: .top) { Rectangle().fill(palette.rule).frame(height: 0.5) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .scrollIndicators(.never)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
@@ -374,7 +361,7 @@ struct MonitorPanel: View {
 
     private func metric(_ value: String, _ label: String, color: Color? = nil) -> some View {
         VStack(spacing: 7) {
-            Text(value).font(.system(size: 22, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
+            Text(value).font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
                 .foregroundStyle(color ?? palette.foreground)
             Text(label).font(.system(size: 12)).foregroundStyle(palette.quiet)
         }.frame(maxWidth: .infinity)
@@ -435,8 +422,8 @@ struct MonitorPanel: View {
                 HStack { Circle().fill(tint).frame(width: 5, height: 5); Text(value); Spacer(); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.quiet) }
                     .foregroundStyle(tint)
             }.font(.system(size: 12)).padding(9)
-            .background(RoundedRectangle(cornerRadius: 5).fill(palette.tile))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.rule))
+            .background(palette.tile, in: RoundedRectangle(cornerRadius: 9))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.rule, lineWidth: 0.5) }
             .contentShape(Rectangle())
         }
     }
@@ -561,7 +548,7 @@ struct MonitorPanel: View {
                 .frame(width: 54, alignment: .trailing)
         }
         .font(.system(size: 12)).padding(.horizontal, 6).padding(.vertical, 6)
-        .background { if shaded { RoundedRectangle(cornerRadius: 5).fill(palette.footer) } }
+        .background { if shaded { RoundedRectangle(cornerRadius: 5).fill(palette.stripe) } }
         .help(path)
     }
 
