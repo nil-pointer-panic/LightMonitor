@@ -49,13 +49,13 @@ open "build/LightMonitor.app"
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。只有推送版本 Tag 才会创建正式 Release。
 
-发布前更新并提交 `Info.plist` 中的 `CFBundleShortVersionString`（例如 1.0.3）和递增的 `CFBundleVersion`，合并到 main 后推送对应 Tag：
+发布前更新并提交 `Info.plist` 中的 `CFBundleShortVersionString`（例如 1.0.4）和递增的 `CFBundleVersion`，合并到 main 后推送对应 Tag：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.3
-git push origin v1.0.3
+git tag v1.0.4
+git push origin v1.0.4
 ```
 
 工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
@@ -84,7 +84,7 @@ git commit -m "chore: configure trusted update public key"
 | 网络 | Wi-Fi 和以太网接口的总上传、下载速度 | 每 2 秒采样一次 |
 | 磁盘容量 | 当前用户主目录所在卷的总容量、可用空间与占用比例 | 默认每 24 小时，可选 1 小时、12 小时、24 小时或仅手动刷新 |
 
-在「应用占用」中切换 CPU、内存和磁盘排行。CPU 百分比按整机算力计算。内存可切换为实际用量或占物理内存的百分比。CPU 和内存排行只在对应页面可见时统计。磁盘排行显示应用安装包的大小，可点击「重算安装包」更新。
+在「应用占用」中切换 CPU、内存和磁盘排行。CPU 百分比按整机算力计算。首次打开时短暂采样，重新打开时先显示上次读数，随后刷新。内存可切换为实际用量或占物理内存的百分比。CPU 和内存排行只在对应页面可见时统计。磁盘排行显示应用安装包的大小，可点击「重算安装包」更新。
 
 ## 卸载残留
 

@@ -27,7 +27,9 @@ final class PanelState: ObservableObject {
     var changeCapacityInterval: ((CapacityInterval) -> Void)?
     var refreshCapacity: (() -> Void)?
     @Published var history: [Rate?] = []
-    @Published var apps: [AppUsage] = []
+    @Published var cpuApps: [AppUsage]?
+    @Published var cpuRankingRefreshing = false
+    @Published var memoryApps: [AppUsage] = []
     @Published var packages: [DiskApp] = []
     @Published var scanning = false
     @Published var scanned = false
@@ -334,7 +336,10 @@ struct MonitorPanel: View {
                         Text("百分比").tag(true)
                     }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                      .help("百分比为应用物理内存足迹占本机物理内存的比例")
-                } else { Text("整机 CPU 占比").foregroundStyle(palette.quiet) }
+                } else {
+                    Text(state.cpuRankingRefreshing && state.cpuApps != nil ? "整机 CPU · 上次采样" : "整机 CPU 占比")
+                        .foregroundStyle(palette.quiet)
+                }
             }.font(.caption)
             if state.ranking == .disk {
                 HStack(spacing: 8) {
@@ -358,13 +363,17 @@ struct MonitorPanel: View {
             }
             LazyVStack(spacing: 0) {
                 if state.ranking == .cpu {
-                    ForEach(state.apps) { app in
-                        row(app.name, String(format: "%.1f%%", app.cpuPercent ?? 0), path: app.path)
+                    if let apps = state.cpuApps, !apps.isEmpty {
+                        ForEach(apps) { app in
+                            row(app.name, String(format: "%.1f%%", app.cpuPercent ?? 0), path: app.path)
+                        }
+                    } else {
+                        Text(state.cpuApps == nil ? "正在采样 CPU…" : "暂无可读取的应用 CPU 数据")
+                            .foregroundStyle(palette.quiet).padding()
                     }
-                    if state.apps.isEmpty { Text("正在采样 CPU…").foregroundStyle(palette.quiet).padding() }
                 } else if state.ranking == .memory {
-                    ForEach(state.apps) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
-                    if state.apps.isEmpty { Text("等待读取应用内存").foregroundStyle(palette.quiet).padding() }
+                    ForEach(state.memoryApps) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
+                    if state.memoryApps.isEmpty { Text("等待读取应用内存").foregroundStyle(palette.quiet).padding() }
                 } else {
                     ForEach(state.packages) { app in
                         row(app.url.deletingPathExtension().lastPathComponent, (app.partial ? "部分 " : "") + (app.bytes.map(capacity) ?? "—"), path: app.url.path)
