@@ -68,6 +68,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.timer = timer
         timer.resume()
+        UpdateInstaller.markLaunchReady()
     }
 
     private func showStatus(rate: Rate?, cpu: Double?, pressure: Pressure) {

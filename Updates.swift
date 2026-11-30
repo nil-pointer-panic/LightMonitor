@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import AppKit
 
 struct ReleaseVersion: Comparable {
     let parts: [Int]
@@ -19,25 +20,44 @@ struct ReleaseVersion: Comparable {
     }
 }
 
+struct GitHubReleaseAsset: Decodable {
+    let name: String
+    let size: Int
+}
+
 struct GitHubRelease: Decodable {
     let tag_name: String
     let draft: Bool
     let prerelease: Bool
+    let assets: [GitHubReleaseAsset]
+}
+
+private struct AvailableUpdate {
+    let version: String
+    let archiveURL: URL
+    let signatureURL: URL
+    let archiveSize: Int
+    let publicKey: Data
 }
 
 @MainActor
 final class UpdateChecker: ObservableObject {
     @Published private(set) var checking = false
+    @Published private(set) var installing = false
+    @Published private(set) var canInstall = false
     @Published private(set) var message = ""
     @Published private(set) var downloadURL: URL?
+    private var available: AvailableUpdate?
     private var dismissal: Task<Void, Never>?
 
     func check() {
-        guard !checking else { return }
+        guard !checking, !installing else { return }
         dismissal?.cancel()
         checking = true
         message = ""
         downloadURL = nil
+        canInstall = false
+        available = nil
         Task { [self] in
             defer { checking = false }
             do {
@@ -56,6 +76,7 @@ final class UpdateChecker: ObservableObject {
                 }
                 let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
                 guard !release.draft, !release.prerelease,
+                      release.tag_name.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
                       let latest = ReleaseVersion(release.tag_name),
                       let currentText = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                       let current = ReleaseVersion(currentText) else {
@@ -65,6 +86,8 @@ final class UpdateChecker: ObservableObject {
                 if latest > current {
                     message = "发现新版本 " + release.tag_name
                     downloadURL = URL(string: "https://github.com/nil-pointer-panic/LightMonitor/releases/tag/" + release.tag_name)
+                    available = signedUpdate(release)
+                    canInstall = available != nil
                 } else {
                     message = "当前已是最新版本（" + currentText + "）"
                     dismissal = Task { [weak self] in
@@ -77,5 +100,70 @@ final class UpdateChecker: ObservableObject {
                 message = "检查失败，请检查网络后重试"
             }
         }
+    }
+
+    private func signedUpdate(_ release: GitHubRelease) -> AvailableUpdate? {
+        guard let key = UpdateInstaller.publicKey(), UpdateInstaller.canInstallHere() else { return nil }
+        let version = String(release.tag_name.dropFirst())
+        let name = "LightMonitor-\(version)-macOS-universal.zip"
+        let signatureName = name + ".sig"
+        guard let archive = release.assets.first(where: { $0.name == name }),
+              archive.size > 0, archive.size <= UpdateSignature.maxArchiveBytes,
+              release.assets.contains(where: { $0.name == signatureName && $0.size == 64 }) else { return nil }
+        let base = URL(string: "https://github.com/nil-pointer-panic/LightMonitor/releases/download/" + release.tag_name + "/")!
+        return AvailableUpdate(version: version, archiveURL: base.appendingPathComponent(name),
+                               signatureURL: base.appendingPathComponent(signatureName),
+                               archiveSize: archive.size, publicKey: key)
+    }
+
+    func install() {
+        guard !installing, !checking, let update = available else { return }
+        installing = true
+        canInstall = false
+        message = "正在下载更新…"
+        Task { [self] in
+            defer { installing = false }
+            do {
+                let signatureFile = try await download(update.signatureURL, size: 64)
+                defer { try? FileManager.default.removeItem(at: signatureFile) }
+                let signature = try Data(contentsOf: signatureFile)
+                let archive = try await download(update.archiveURL, size: update.archiveSize)
+                defer { try? FileManager.default.removeItem(at: archive) }
+
+                message = "正在验证更新…"
+                let target = Bundle.main.bundleURL.standardizedFileURL
+                let prepared = try await Task.detached(priority: .utility) {
+                    try UpdateInstaller.prepare(archive: archive, signature: signature,
+                                                publicKey: update.publicKey, version: update.version, target: target)
+                }.value
+                message = "正在安装更新，即将重启…"
+                try UpdateInstaller.launch(prepared)
+                NSApplication.shared.terminate(nil)
+            } catch {
+                if let error = error as? UpdateInstallError {
+                    message = error.localizedDescription
+                    if case .signature = error { downloadURL = nil }
+                } else {
+                    message = "更新失败，请手动更新"
+                }
+                available = nil
+            }
+        }
+    }
+
+    private func download(_ url: URL, size: Int) async throws -> URL {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        request.setValue("LightMonitor", forHTTPHeaderField: "User-Agent")
+        let (temporary, response) = try await URLSession.shared.download(for: request)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme == "https",
+              (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) == size else {
+            throw UpdateInstallError.download
+        }
+        let saved = FileManager.default.temporaryDirectory.appendingPathComponent("lightmonitor-" + UUID().uuidString)
+        try FileManager.default.moveItem(at: temporary, to: saved)
+        return saved
     }
 }

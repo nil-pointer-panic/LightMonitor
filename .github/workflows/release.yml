@@ -21,6 +21,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test update signature
+        run: ./scripts/update-signing.sh self-test
+
       - name: Build and package
         shell: bash
         run: |
@@ -53,16 +56,35 @@ jobs:
     name: Publish GitHub Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: macos-15
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - name: Checkout release source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
       - name: Download build artifact
         uses: actions/download-artifact@v5
         with:
           name: macos-universal
           path: dist
+
+      - name: Sign update archive
+        shell: bash
+        env:
+          LIGHTMONITOR_UPDATE_PRIVATE_KEY: ${{ secrets.LIGHTMONITOR_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          archive="dist/LightMonitor-$version-macOS-universal.zip"
+          if [[ ! -f UpdatePublicKey.txt || -z "$LIGHTMONITOR_UPDATE_PRIVATE_KEY" ]]; then
+            echo "::error::Configure the update public key and private key secret before releasing."
+            exit 1
+          fi
+          ./scripts/update-signing.sh sign "$archive" UpdatePublicKey.txt "$archive.sig"
 
       - name: Publish release
         shell: bash
@@ -73,7 +95,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           archive="dist/LightMonitor-$version-macOS-universal.zip"
           test -f "$archive"
-          gh release create "$GITHUB_REF_NAME" "$archive" \
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sig" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "轻监控 $version" \

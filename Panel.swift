@@ -213,7 +213,11 @@ struct MonitorPanel: View {
                 HStack {
                     Text(updater.message).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    if let url = updater.downloadURL {
+                    if updater.installing {
+                        ProgressView().controlSize(.small)
+                    } else if updater.canInstall {
+                        Button("安装更新") { updater.install() }.foregroundStyle(palette.upload)
+                    } else if let url = updater.downloadURL {
                         Link("前往下载", destination: url).foregroundStyle(palette.upload)
                     }
                 }.font(.caption).padding(.horizontal, 16).padding(.vertical, 8)
@@ -228,9 +232,9 @@ struct MonitorPanel: View {
                 }
                 Spacer()
                 Button(updater.checking ? "检查中…" : "检查更新") { updater.check() }
-                    .disabled(updater.checking)
+                    .disabled(updater.checking || updater.installing)
                 Spacer()
-                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.help("退出轻监控").accessibilityLabel("退出轻监控")
+                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.disabled(updater.installing).help("退出轻监控").accessibilityLabel("退出轻监控")
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
              .frame(height: 34).background(palette.footer)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
