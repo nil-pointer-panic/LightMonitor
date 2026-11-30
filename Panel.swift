@@ -9,6 +9,7 @@ final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
     @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
     @Published var tipX: CGFloat = 170
+    @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
         switch (page, ranking) {
@@ -201,7 +202,11 @@ struct AnchoredPanelContent: View {
     private func glassPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
 #if LIGHTMONITOR_LIQUID_GLASS
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
+            content.background {
+                Color.clear.glassEffect(.regular, in: shape)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         } else {
             frostedPanel(content, shape: shape)
         }
@@ -262,6 +267,7 @@ struct MonitorPanel: View {
                         }
                     }
                 }
+                .id(state.scrollSession)
             } else {
                 Button { state.page = .system } label: {
                     Label("返回监控", systemImage: "chevron.left")
@@ -302,7 +308,7 @@ struct MonitorPanel: View {
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
              .frame(height: 34).background(palette.footer)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-         .scrollIndicators(.hidden)
+         .scrollIndicators(.never)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
     }
 
