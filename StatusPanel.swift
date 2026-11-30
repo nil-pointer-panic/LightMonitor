@@ -1,39 +1,19 @@
 import SwiftUI
 import AppKit
 
-struct PanelPlacement {
-    let frame: NSRect
-    let tipX: CGFloat
-
-    init(anchor: NSRect, screen: NSRect, size: NSSize) {
-        let inset: CGFloat = 4
-        let x = min(max(anchor.midX - size.width / 2, screen.minX + inset),
-                    screen.maxX - inset - size.width)
-        frame = NSRect(origin: NSPoint(x: x, y: anchor.minY - size.height), size: size)
-        tipX = anchor.midX - x
-    }
-}
-
 private final class PanelBackdrop: NSVisualEffectView {
-    var tipX: CGFloat = 170 {
-        didSet { if oldValue != tipX { needsLayout = true } }
-    }
     private var maskSize = CGSize.zero
-    private var maskTip: CGFloat?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func layout() {
         super.layout()
         let size = bounds.size
-        guard size.width > 0, size.height > 0,
-              maskSize != size || maskTip != tipX else { return }
-        let shape = AnchoredPanelShape(tipX: tipX)
+        guard size.width > 0, size.height > 0, maskSize != size else { return }
         maskSize = size
-        maskTip = tipX
         maskImage = NSImage(size: size, flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.addPath(shape.path(in: rect).cgPath)
+            context.addPath(monitorPanelShape.path(in: rect).cgPath)
             context.setFillColor(CGColor(gray: 0, alpha: 1))
             context.fillPath()
             return true
@@ -44,15 +24,9 @@ private final class PanelBackdrop: NSVisualEffectView {
 // The window server may skip invisible pixels in a transparent window. Give
 // the panel a faint surface inside its outline, without filling the corners.
 private final class PanelInteractionSurface: NSView {
-    var tipX: CGFloat = 170 {
-        didSet { if oldValue != tipX { needsDisplay = true } }
-    }
-
-    override var isFlipped: Bool { true }
-
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.addPath(AnchoredPanelShape(tipX: tipX).path(in: bounds).cgPath)
+        context.addPath(monitorPanelShape.path(in: bounds).cgPath)
         context.setFillColor(CGColor(gray: 0.5, alpha: 0.025))
         context.fillPath()
     }
@@ -62,16 +36,14 @@ final class StatusPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
 
-    private static let preferredSize = NSSize(width: 340, height: 560)
+    private static let preferredSize = NSSize(width: 340, height: 550)
     private weak var anchorButton: NSStatusBarButton?
-    private let state: PanelState
     private let backdrop = PanelBackdrop()
     private let interactionSurface = PanelInteractionSurface()
     private var localMonitor: Any?
     private var globalMonitor: Any?
 
     init(state: PanelState) {
-        self.state = state
         super.init(contentRect: NSRect(origin: .zero, size: Self.preferredSize),
                    styleMask: [.borderless], backing: .buffered, defer: false)
         let host = NSHostingController(rootView: AnchoredPanelContent(state: state))
@@ -137,16 +109,16 @@ final class StatusPanel: NSPanel {
     @objc private func reposition() {
         guard let button = anchorButton, let window = button.window, let screen = window.screen else { return }
         let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let margin: CGFloat = 4
+        let visible = screen.visibleFrame
+        let top = min(anchor.minY, visible.maxY) - margin
         var size = Self.preferredSize
-        size.height = min(size.height, max(1, anchor.minY - screen.visibleFrame.minY - 4))
-        let placement = PanelPlacement(anchor: anchor, screen: screen.visibleFrame, size: size)
-        if state.tipX != placement.tipX {
-            state.tipX = placement.tipX
-            backdrop.tipX = placement.tipX
-            interactionSurface.tipX = placement.tipX
-        }
-        if frame != placement.frame {
-            setFrame(placement.frame, display: true)
+        size.height = min(size.height, max(1, top - visible.minY - margin))
+        let x = min(max(anchor.midX - size.width / 2, visible.minX + margin),
+                    visible.maxX - margin - size.width)
+        let panelFrame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        if frame != panelFrame {
+            setFrame(panelFrame, display: true)
             interactionSurface.needsDisplay = true
         }
         invalidateShadow()
