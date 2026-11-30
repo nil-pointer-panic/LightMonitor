@@ -358,9 +358,6 @@ struct MonitorPanel: View {
                         Text("百分比").tag(true)
                     }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                      .help("百分比为应用物理内存足迹占本机物理内存的比例")
-                } else if state.ranking == .cpu {
-                    Text("整机 CPU 占比")
-                        .foregroundStyle(palette.quiet)
                 }
             }.font(.caption)
             if state.ranking == .disk {
