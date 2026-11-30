@@ -33,11 +33,13 @@ struct VisiblePanel {
     static func find(pid: pid_t) -> Self? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         for window in windows as? [[String: Any]] ?? [] {
-            guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                   let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.height > 200,
-                  let id = window[kCGWindowNumber as String] as? CGWindowID else { continue }
-            return Self(id: id, frame: rect)
+                  let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"],
+                  w.intValue == 340, h.intValue > 200,
+                  let number = window[kCGWindowNumber as String] as? NSNumber else { continue }
+            let frame = CGRect(x: x.doubleValue, y: y.doubleValue, width: w.doubleValue, height: h.doubleValue)
+            return Self(id: number.uint32Value, frame: frame)
         }
         return nil
     }
@@ -80,8 +82,16 @@ func check(_ appURL: URL) throws {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == appURL && $0.isFinishedLaunching }
     }
     defer { app.terminate() }
-    try run("/usr/bin/open", [appURL.path])
-    let panel = try waitFor("monitor panel") { VisiblePanel.find(pid: app.processIdentifier) }
+    // A new status item can finish launching before it has a screen to anchor to.
+    var nextReopen = Date.distantPast
+    let panel = try waitFor("monitor panel") {
+        if let panel = VisiblePanel.find(pid: app.processIdentifier) { return panel }
+        if Date() >= nextReopen {
+            try? run("/usr/bin/open", [appURL.path])
+            nextReopen = Date().addingTimeInterval(1)
+        }
+        return nil
+    }
     panel.click(x: panel.frame.width / 2, y: -18)
     _ = try waitFor("menu-bar click to close the panel") { VisiblePanel.find(pid: app.processIdentifier) == nil ? true : nil }
     panel.click(x: panel.frame.width / 2, y: -18)
