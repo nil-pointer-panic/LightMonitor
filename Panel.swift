@@ -9,6 +9,7 @@ final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
     @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
     @Published var tipX: CGFloat = 170
+    @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
         switch (page, ranking) {
@@ -266,6 +267,7 @@ struct MonitorPanel: View {
                         }
                     }
                 }
+                .id(state.scrollSession)
             } else {
                 Button { state.page = .system } label: {
                     Label("返回监控", systemImage: "chevron.left")

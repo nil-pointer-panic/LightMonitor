@@ -114,6 +114,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         state.memoryApps = []
         state.page = .system
+        // Start the next menu-bar presentation at the top, without resetting updater state.
+        state.scrollSession &+= 1
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
