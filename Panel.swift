@@ -5,9 +5,55 @@ enum DetailDemand { case none, hardware, cpu, memory }
 enum Page { case system, residue }
 enum Ranking { case cpu, memory, disk }
 
+enum PanelAppearanceMode: String {
+    case automatic, dark, light
+
+    static let defaultsKey = "panelAppearanceMode"
+
+    var next: Self {
+        switch self {
+        case .automatic: return .dark
+        case .dark: return .light
+        case .light: return .automatic
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .automatic: return "自动（跟随系统）"
+        case .dark: return "深色"
+        case .light: return "浅色"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .automatic: return "circle.lefthalf.filled"
+        case .dark: return "moon.fill"
+        case .light: return "sun.max.fill"
+        }
+    }
+
+    var nativeAppearance: NSAppearance? {
+        switch self {
+        case .automatic: return nil
+        case .dark: return NSAppearance(named: .darkAqua)
+        case .light: return NSAppearance(named: .aqua)
+        }
+    }
+}
+
 final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
     @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
+    @Published var appearanceMode = PanelAppearanceMode(rawValue: UserDefaults.standard.string(forKey: PanelAppearanceMode.defaultsKey) ?? "") ?? .automatic {
+        didSet {
+            guard oldValue != appearanceMode else { return }
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: PanelAppearanceMode.defaultsKey)
+            appearanceChanged?(appearanceMode)
+        }
+    }
+    var appearanceChanged: ((PanelAppearanceMode) -> Void)?
     @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
@@ -218,7 +264,8 @@ private struct TrafficPlot: View {
 }
 
 // Use the same outline for the SwiftUI material, AppKit blur and mouse events.
-let monitorPanelShape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+let monitorPanelCornerRadius: CGFloat = 13
+let monitorPanelShape = RoundedRectangle(cornerRadius: monitorPanelCornerRadius, style: .continuous)
 
 var supportsLiquidGlassPanel: Bool {
 #if LIGHTMONITOR_LIQUID_GLASS
@@ -236,12 +283,12 @@ struct AnchoredPanelContent: View {
     var body: some View {
         MonitorPanel(state: state)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(monitorPanelShape)
             .background {
                 panelBackground
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            .clipShape(monitorPanelShape)
     }
 
     @ViewBuilder
@@ -296,11 +343,11 @@ struct MonitorPanel: View {
     }
     var body: some View {
         VStack(spacing: 0) {
+            panelHeader
             if state.page == .system {
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            sectionTitle("系统监控")
                             overview { category in
                                 state.ranking = category
                                 scroll.scrollTo("ranking", anchor: .top)
@@ -313,13 +360,6 @@ struct MonitorPanel: View {
                 }
                 .id(state.scrollSession)
             } else {
-                Button { state.page = .system } label: {
-                    Label("返回监控", systemImage: "chevron.left")
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                }
                 Rectangle().fill(palette.rule).frame(height: 1)
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
@@ -346,6 +386,38 @@ struct MonitorPanel: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .scrollIndicators(.never)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
+    }
+
+    private var panelHeader: some View {
+        HStack(spacing: 8) {
+            if state.page == .system {
+                Text("系统监控")
+                    .font(.system(size: 14, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                Button { state.page = .system } label: {
+                    Label("返回监控", systemImage: "chevron.left")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+            }
+            Spacer(minLength: 0)
+            Button { state.appearanceMode = state.appearanceMode.next } label: {
+                Image(systemName: state.appearanceMode.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(palette.controlAccent)
+                    .frame(width: 28, height: 26)
+                    .background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(palette.rule, lineWidth: 0.5) }
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("面板外观")
+            .accessibilityValue(state.appearanceMode.title)
+            .accessibilityHint("切换为" + state.appearanceMode.next.title)
+            .help("当前外观为" + state.appearanceMode.title + "，点击切换为" + state.appearanceMode.next.title)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 38)
     }
 
     private var updateNotice: some View {

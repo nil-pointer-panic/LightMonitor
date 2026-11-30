@@ -1,0 +1,138 @@
+name: Verify appearance switcher and panel corners
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and open the panel
+        run: |
+          sw_vers
+          xcrun --sdk macosx --show-sdk-version
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          ./build.sh
+          open build/LightMonitor.app
+          sleep 2
+          open build/LightMonitor.app
+      - name: Capture the live panel in both appearances
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p previews
+          cat > "$RUNNER_TEMP/panel-frame.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let flags: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+          let windows = CGWindowListCopyWindowInfo(flags, kCGNullWindowID) as? [[String: Any]] ?? []
+          for window in windows where window[kCGWindowOwnerName as String] as? String == "LightMonitor" {
+              guard let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
+                    bounds["Width"]?.intValue == 340, (bounds["Height"]?.intValue ?? 0) > 200 else { continue }
+              if CommandLine.arguments.count > 1 { print(window[kCGWindowNumber as String] as! NSNumber); exit(0) }
+              print(["X", "Y", "Width", "Height"].map { String(bounds[$0]!.intValue) }.joined(separator: ","))
+              exit(0)
+          }
+          exit(1)
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/panel-frame.swift" -o "$RUNNER_TEMP/panel-frame"
+          cat > "$RUNNER_TEMP/backdrop.swift" <<'SWIFT'
+          import AppKit
+          let app = NSApplication.shared
+          app.setActivationPolicy(.prohibited)
+          print("System Reduce Transparency:", NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+          guard let screen = NSScreen.main else { exit(1) }
+          let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+          window.ignoresMouseEvents = true
+          window.level = .floating
+          window.hasShadow = false
+          final class Backdrop: NSView {
+              override func draw(_ rect: NSRect) {
+                  let colors: [NSColor] = [.systemIndigo, .systemTeal, .systemOrange]
+                  let gradient = NSGradient(colors: colors)!
+                  for i in 0...Int(bounds.width / 360) {
+                      gradient.draw(in: NSRect(x: CGFloat(i) * 360, y: 0, width: 360, height: bounds.height), angle: 0)
+                  }
+              }
+          }
+          window.contentView = Backdrop(frame: screen.frame)
+          window.orderFrontRegardless()
+          app.run()
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/backdrop.swift" -o "$RUNNER_TEMP/backdrop"
+          swift -e 'import AppKit; print("System Reduce Transparency:", NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)'
+          "$RUNNER_TEMP/backdrop" &
+          backdrop_pid=$!
+          trap 'kill "$backdrop_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          cat > "$RUNNER_TEMP/click.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let point = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)
+          let source = CGEventSource(stateID: .hidSystemState)
+          for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+              let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
+              event.post(tap: .cghidEventTap)
+              Thread.sleep(forTimeInterval: 0.07)
+          }
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/click.swift" -o "$RUNNER_TEMP/click"
+          click() { "$RUNNER_TEMP/click" "$1" "$2"; sleep 0.7; }
+          set_system() {
+            osascript -e 'with timeout of 12 seconds' -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" -e 'end timeout'
+            sleep 1
+          }
+          geometry() {
+            IFS=, read -r x y w h <<< "$("$RUNNER_TEMP/panel-frame")"
+            test "$w" -eq 340
+            left=$(( x >= 18 ? x - 18 : 0 )); top=$(( y >= 38 ? y - 38 : 0 ))
+            width=$(( w + x - left ))
+            id=$("$RUNNER_TEMP/panel-frame" id)
+          }
+          reopen() {
+            open build/LightMonitor.app; sleep 1; geometry
+            click "$((x+170))" "$((y-18))"
+            if "$RUNNER_TEMP/panel-frame"; then echo "::error::Panel did not close"; exit 1; fi
+            click "$((x+170))" "$((y-18))"
+            geometry
+          }
+          capture() {
+            geometry
+            screencapture -x -R"$left,$top,$width,$((h + y - top + 14))" "previews/$1.png"
+            screencapture -x -o -l"$id" "previews/window-$1.png"
+          }
+          choose_next() {
+            click "$((x+w-30))" "$((y+19))"
+            actual=$(defaults read local.lightmonitor.menu panelAppearanceMode)
+            [[ "$actual" == "$1" ]]
+          }
+          set_system false
+          reopen
+          capture auto-light
+          click "$((x+48))" "$((y+h-17))"; capture footer-light
+          click "$((x+245))" "$((y+h-17))"; capture check-light
+          choose_next dark; capture forced-dark-on-light
+          kill "$(pgrep -x LightMonitor)"
+          sleep 2; open build/LightMonitor.app; sleep 2; open build/LightMonitor.app; sleep 2
+          capture restored-dark
+          set_system true
+          open build/LightMonitor.app; sleep 1; capture docs-dark
+          choose_next light; capture forced-light-on-dark
+          choose_next automatic
+          reopen; capture auto-dark
+          click "$((x+48))" "$((y+h-17))"; capture footer-dark
+          click "$((x+245))" "$((y+h-17))"; capture check-dark
+          set_system false
+          open build/LightMonitor.app; sleep 1; capture followed-light
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: panel-appearances
+          path: previews/*.png
+          if-no-files-found: warn
+          retention-days: 3

@@ -50,6 +50,11 @@ final class StatusPanel: NSPanel {
         host.sizingOptions = []
         let container = NSViewController()
         container.view = NSView(frame: NSRect(origin: .zero, size: Self.preferredSize))
+        // Also clip AppKit's composited surface when the panel becomes key.
+        container.view.wantsLayer = true
+        container.view.layer?.cornerRadius = monitorPanelCornerRadius
+        container.view.layer?.cornerCurve = .continuous
+        container.view.layer?.masksToBounds = true
         backdrop.frame = container.view.bounds
         backdrop.autoresizingMask = [.width, .height]
         backdrop.material = .popover
@@ -66,7 +71,10 @@ final class StatusPanel: NSPanel {
         host.view.autoresizingMask = [.width, .height]
         container.view.addSubview(host.view)
         contentViewController = container
-        appearance = nil // Follow the application's effective system appearance.
+        appearance = state.appearanceMode.nativeAppearance
+        state.appearanceChanged = { [weak self] mode in
+            self?.appearance = mode.nativeAppearance
+        }
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
