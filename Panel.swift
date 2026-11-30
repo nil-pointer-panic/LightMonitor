@@ -143,7 +143,7 @@ private struct TrafficPlot: View {
     }
 }
 
-private struct AnchoredPanelShape: Shape {
+struct AnchoredPanelShape: Shape {
     let tipX: CGFloat
 
     func path(in rect: CGRect) -> Path {
@@ -170,48 +170,6 @@ private struct AnchoredPanelShape: Shape {
     }
 }
 
-private struct PanelVisualEffect: NSViewRepresentable {
-    let tipX: CGFloat
-
-    func makeNSView(context: Context) -> MaskedEffectView {
-        let view = MaskedEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: MaskedEffectView, context: Context) {
-        if view.tipX != tipX {
-            view.tipX = tipX
-            view.needsLayout = true
-        }
-    }
-
-    final class MaskedEffectView: NSVisualEffectView {
-        var tipX: CGFloat = 170
-        private var maskSize = CGSize.zero
-        private var maskTip: CGFloat?
-
-        override func layout() {
-            super.layout()
-            let size = bounds.size
-            guard size.width > 0, size.height > 0,
-                  maskSize != size || maskTip != tipX else { return }
-            let shape = AnchoredPanelShape(tipX: tipX)
-            maskSize = size
-            maskTip = tipX
-            maskImage = NSImage(size: size, flipped: true) { rect in
-                guard let context = NSGraphicsContext.current?.cgContext else { return false }
-                context.addPath(shape.path(in: rect).cgPath)
-                context.setFillColor(NSColor.black.cgColor)
-                context.fillPath()
-                return true
-            }
-        }
-    }
-}
-
 struct AnchoredPanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -227,10 +185,7 @@ struct AnchoredPanelContent: View {
                 if reduceTransparency {
                     shape.fill(palette.surface)
                 } else {
-                    PanelVisualEffect(tipX: state.tipX)
-                        .overlay { shape.fill(palette.surface.opacity(palette.isDark ? 0.30 : 0.36)) }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    shape.fill(palette.surface.opacity(palette.isDark ? 0.30 : 0.36))
                 }
             }
             .clipShape(shape)
