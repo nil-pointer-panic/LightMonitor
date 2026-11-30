@@ -24,6 +24,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var appUsage = AppUsageSampler()
     // One short warm-up only when CPU ranking becomes visible, never in the background.
     private let cpuWarmupInterval: TimeInterval = 0.5
+    // The shared tick is 2 s with timer leeway; skip the next tick after a ranking read.
+    private let cpuRankingInterval: TimeInterval = 3.7
     private var cpuRankingSampledAt: TimeInterval?
     private var cpuWarmup: DispatchWorkItem?
     private var demand = DetailDemand.none
@@ -160,7 +162,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard detailsOpen, demand == .cpu else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let previous = cpuRankingSampledAt
-        if let previous, now - previous < cpuWarmupInterval { return }
+        let minimumInterval = cpuWarmup == nil ? cpuRankingInterval : cpuWarmupInterval
+        if let previous, now - previous < minimumInterval { return }
         let apps = appUsage.read(cpuRanking: true)
         cpuRankingSampledAt = now
         guard previous != nil else {
