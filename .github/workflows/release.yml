@@ -60,6 +60,10 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent "$app" "dist/LightMonitor-$version-macOS-universal.zip"
 
+      - name: Check panel appearance and corners
+        if: github.event_name == 'pull_request'
+        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v5
         with:

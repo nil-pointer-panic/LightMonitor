@@ -5,55 +5,9 @@ enum DetailDemand { case none, hardware, cpu, memory }
 enum Page { case system, residue }
 enum Ranking { case cpu, memory, disk }
 
-enum PanelAppearanceMode: String {
-    case automatic, dark, light
-
-    static let defaultsKey = "panelAppearanceMode"
-
-    var next: Self {
-        switch self {
-        case .automatic: return .dark
-        case .dark: return .light
-        case .light: return .automatic
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .automatic: return "自动（跟随系统）"
-        case .dark: return "深色"
-        case .light: return "浅色"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .automatic: return "circle.lefthalf.filled"
-        case .dark: return "moon.fill"
-        case .light: return "sun.max.fill"
-        }
-    }
-
-    var nativeAppearance: NSAppearance? {
-        switch self {
-        case .automatic: return nil
-        case .dark: return NSAppearance(named: .darkAqua)
-        case .light: return NSAppearance(named: .aqua)
-        }
-    }
-}
-
 final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
     @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
-    @Published var appearanceMode = PanelAppearanceMode(rawValue: UserDefaults.standard.string(forKey: PanelAppearanceMode.defaultsKey) ?? "") ?? .automatic {
-        didSet {
-            guard oldValue != appearanceMode else { return }
-            UserDefaults.standard.set(appearanceMode.rawValue, forKey: PanelAppearanceMode.defaultsKey)
-            appearanceChanged?(appearanceMode)
-        }
-    }
-    var appearanceChanged: ((PanelAppearanceMode) -> Void)?
     @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
@@ -274,21 +228,21 @@ var supportsLiquidGlassPanel: Bool {
     return false
 }
 
-struct AnchoredPanelContent: View {
+struct PanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     let state: PanelState
+    let appearancePreference: PanelAppearancePreference
 
     var body: some View {
-        MonitorPanel(state: state)
+        MonitorPanel(state: state, appearancePreference: appearancePreference)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 panelBackground
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            .clipShape(monitorPanelShape)
     }
 
     @ViewBuilder
@@ -333,6 +287,7 @@ struct MonitorPanel: View {
         return String(format: "%.1f%%", percent)
     }
     @ObservedObject var state: PanelState
+    @ObservedObject var appearancePreference: PanelAppearancePreference
     private var temperature: String { state.hardware?.temperature.map { String(format: "%.0f°C", $0) } ?? "—" }
     private var rpm: String {
         guard let fans = state.hardware?.fans else { return "—" }
@@ -402,8 +357,8 @@ struct MonitorPanel: View {
                 }
             }
             Spacer(minLength: 0)
-            Button { state.appearanceMode = state.appearanceMode.next } label: {
-                Image(systemName: state.appearanceMode.symbol)
+            Button(action: appearancePreference.cycle) {
+                Image(systemName: appearancePreference.mode.symbol)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(palette.controlAccent)
                     .frame(width: 28, height: 26)
@@ -412,9 +367,9 @@ struct MonitorPanel: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("面板外观")
-            .accessibilityValue(state.appearanceMode.title)
-            .accessibilityHint("切换为" + state.appearanceMode.next.title)
-            .help("当前外观为" + state.appearanceMode.title + "，点击切换为" + state.appearanceMode.next.title)
+            .accessibilityValue(appearancePreference.mode.title)
+            .accessibilityHint("切换为" + appearancePreference.mode.next.title)
+            .help("当前外观为" + appearancePreference.mode.title + "，点击切换为" + appearancePreference.mode.next.title)
         }
         .padding(.horizontal, 16)
         .frame(height: 38)

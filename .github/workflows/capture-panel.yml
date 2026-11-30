@@ -75,6 +75,12 @@ jobs:
           import Foundation
           let point = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)
           let source = CGEventSource(stateID: .hidSystemState)
+          if CommandLine.arguments.count == 4 {
+              CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+              Thread.sleep(forTimeInterval: 0.12)
+              let wheel = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: Int32(CommandLine.arguments[3])!, wheel2: 0, wheel3: 0)!
+              wheel.location = point; wheel.post(tap: .cghidEventTap); exit(0)
+          }
           for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
               let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
               event.post(tap: .cghidEventTap)
@@ -121,7 +127,7 @@ jobs:
           sleep 2; open build/LightMonitor.app; sleep 2; open build/LightMonitor.app; sleep 2
           capture restored-dark
           set_system true
-          open build/LightMonitor.app; sleep 1; capture docs-dark
+          open build/LightMonitor.app; sleep 1; click "$((x+40))" "$((y+19))"; capture docs-dark
           choose_next light; capture forced-light-on-dark
           choose_next automatic
           reopen; capture auto-dark
@@ -129,6 +135,9 @@ jobs:
           click "$((x+245))" "$((y+h-17))"; capture check-dark
           set_system false
           open build/LightMonitor.app; sleep 1; capture followed-light
+          click "$((x+125))" "$((y+355))"; sleep 3; capture disk-top
+          "$RUNNER_TEMP/click" "$((x+100))" "$((y+420))" -12; sleep 1; capture disk-scrolled
+          choose_next dark; capture scrolled-dark
       - uses: actions/upload-artifact@v5
         if: always()
         with:
