@@ -197,7 +197,7 @@ struct MonitorPanel: View {
                                 scroll.scrollTo("ranking", anchor: .top)
                             }
                             Rectangle().fill(palette.rule).frame(height: 1)
-                            sectionTitle("应用占用").id("ranking")
+                            rankingHeader.id("ranking")
                             ranking
                         }
                     }
@@ -328,6 +328,18 @@ struct MonitorPanel: View {
         }
     }
 
+    private var rankingHeader: some View {
+        HStack {
+            sectionTitle("应用占用")
+            Spacer()
+            Picker("排行显示范围", selection: rankingScope) {
+                Text("前 10").tag(RankingScope.topTen)
+                Text("全部").tag(RankingScope.all)
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                .font(.caption).padding(.trailing, 16).padding(.top, 14)
+        }
+    }
+
     private var ranking: some View {
         VStack(spacing: 9) {
             HStack {
@@ -340,15 +352,7 @@ struct MonitorPanel: View {
                 Spacer()
                 if state.ranking == .disk {
                     Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }.disabled(state.scanning)
-                }
-            }.font(.caption)
-            HStack {
-                Picker("排行显示范围", selection: rankingScope) {
-                    Text("前 10").tag(RankingScope.topTen)
-                    Text("全部").tag(RankingScope.all)
-                }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
-                Spacer()
-                if state.ranking == .memory {
+                } else if state.ranking == .memory {
                     Picker("内存显示单位", selection: $memoryAsPercent) {
                         Text("数值").tag(false)
                         Text("百分比").tag(true)
