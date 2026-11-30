@@ -22,6 +22,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var network = NetworkSampler()
     private var cpu = CPUSampler()
     private var appUsage = AppUsageSampler()
+    // One short warm-up only when CPU ranking becomes visible, never in the background.
+    private let cpuWarmupInterval: TimeInterval = 0.5
+    private var cpuRankingSampledAt: TimeInterval?
+    private var cpuWarmup: DispatchWorkItem?
     private var demand = DetailDemand.none
     private var detailsOpen = false // sampling queue only
 
@@ -90,11 +94,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func show() {
         guard !panel.isVisible, let button = bar.button, button.window?.screen != nil else { return }
-        state.apps = []
         let requested = state.detailDemand
+        state.cpuRankingRefreshing = requested == .cpu
         queue.async {
-            self.demand = requested
-            self.appUsage = AppUsageSampler()
+            self.resetDetailSampling(to: requested)
             self.detailsOpen = true
             self.backgroundMetrics?.schedule(deadline: .distantFuture)
             self.sample(networkDue: false, metricsDue: true)
@@ -105,11 +108,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         queue.async {
             self.detailsOpen = false
-            self.demand = .none
-            self.appUsage = AppUsageSampler()
+            self.resetDetailSampling(to: .none)
             self.backgroundMetrics?.schedule(deadline: .now() + 5, repeating: 5, leeway: .milliseconds(150))
         }
-        state.apps = []
+        state.memoryApps = []
         state.page = .system
     }
 
@@ -121,13 +123,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateDemand() {
         guard panel.isVisible else { return }
         let requested = state.detailDemand
-        state.apps = []
+        state.memoryApps = []
+        state.cpuRankingRefreshing = requested == .cpu
         queue.async {
             guard self.detailsOpen, self.demand != requested else { return }
-            self.demand = requested
-            self.appUsage = AppUsageSampler()
+            self.resetDetailSampling(to: requested)
             self.details()
         }
+    }
+
+    private func resetDetailSampling(to requested: DetailDemand) {
+        demand = requested
+        appUsage = AppUsageSampler()
+        cpuRankingSampledAt = nil
+        cpuWarmup?.cancel()
+        cpuWarmup = nil
     }
 
     private func details() {
@@ -135,11 +145,37 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard requested != .none else { return }
         let hardware = Hardware.read()
         DispatchQueue.main.async { self.state.hardware = hardware }
-        guard requested == .cpu || requested == .memory else { return }
-        let apps = appUsage.read(cpuRanking: requested == .cpu)
+        if requested == .cpu {
+            sampleCPURanking()
+        } else if requested == .memory {
+            let apps = appUsage.read(cpuRanking: false)
+            DispatchQueue.main.async {
+                guard self.panel.isVisible, self.state.detailDemand == .memory else { return }
+                self.state.memoryApps = apps
+            }
+        }
+    }
+
+    private func sampleCPURanking() {
+        guard detailsOpen, demand == .cpu else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = cpuRankingSampledAt
+        if let previous, now - previous < cpuWarmupInterval { return }
+        let apps = appUsage.read(cpuRanking: true)
+        cpuRankingSampledAt = now
+        guard previous != nil else {
+            // The first read only establishes the baseline. Keep any previous ranking visible.
+            let warmup = DispatchWorkItem { [weak self] in self?.sampleCPURanking() }
+            cpuWarmup = warmup
+            queue.asyncAfter(deadline: .now() + cpuWarmupInterval, execute: warmup)
+            return
+        }
+        cpuWarmup?.cancel()
+        cpuWarmup = nil
         DispatchQueue.main.async {
-            guard self.panel.isVisible, self.state.detailDemand == requested else { return }
-            self.state.apps = apps
+            guard self.panel.isVisible, self.state.detailDemand == .cpu else { return }
+            self.state.cpuApps = apps
+            self.state.cpuRankingRefreshing = false
         }
     }
 
