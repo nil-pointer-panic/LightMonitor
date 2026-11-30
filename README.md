@@ -14,15 +14,17 @@ LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、�
 
 ## 界面预览
 
-截图为旧版磨砂面板示意，实际材质取决于系统版本与透明度设置。
+面板截图来自 GitHub Actions 的 macOS 26 虚拟机。彩色背景用于展示玻璃透色，温度和风扇显示「—」表示该机器未提供读数。
 
 **菜单栏**
 
 ![菜单栏中的 CPU 使用率、内存压力色点和上下行网速](docs/screenshots/menu-bar.png)
 
-**点击展开后**
+**菜单栏展开后的浅色与深色面板**
 
-<img src="docs/screenshots/monitor-panel.png" alt="展开面板中的 CPU 温度、风扇转速、磁盘容量、网速曲线和应用占用区域" width="340">
+| 浅色 | 深色 |
+| --- | --- |
+| <img src="docs/screenshots/monitor-panel.png" alt="白色面板中的系统指标、网速曲线和应用排行" width="340"> | <img src="docs/screenshots/monitor-panel-dark.png" alt="石墨色面板中的系统指标、网速曲线和应用排行" width="340"> |
 
 ## 检查更新
 
