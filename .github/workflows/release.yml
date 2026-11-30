@@ -60,6 +60,10 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent "$app" "dist/LightMonitor-$version-macOS-universal.zip"
 
+      - name: Check panel appearance and corners
+        if: github.event_name == 'pull_request'
+        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v5
         with:
@@ -68,6 +72,18 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  check-frosted-panel:
+    name: Check macOS 15 frosted panel
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: ./build.sh
+      - run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
   release:
     name: Publish GitHub Release

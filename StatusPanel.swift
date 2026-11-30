@@ -1,35 +1,36 @@
 import SwiftUI
 import AppKit
 
-private final class PanelBackdrop: NSVisualEffectView {
-    private var maskSize = CGSize.zero
+// Own the window outline here. Every content layer, including legacy blur, is inside it.
+private final class PanelSurfaceView: NSView {
+    init(frame: NSRect, content: PanelContent) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = monitorPanelCornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        // The window server skips fully transparent pixels when routing mouse events.
+        layer?.backgroundColor = CGColor(gray: 0.5, alpha: 0.025)
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func layout() {
-        super.layout()
-        let size = bounds.size
-        guard size.width > 0, size.height > 0, maskSize != size else { return }
-        maskSize = size
-        maskImage = NSImage(size: size, flipped: true) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.addPath(monitorPanelShape.path(in: rect).cgPath)
-            context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.fillPath()
-            return true
+        if !supportsLiquidGlassPanel {
+            let blur = NSVisualEffectView(frame: bounds)
+            blur.autoresizingMask = [.width, .height]
+            blur.material = .popover
+            blur.blendingMode = .behindWindow
+            blur.state = .active
+            blur.setAccessibilityElement(false)
+            addSubview(blur)
         }
-    }
-}
 
-// The window server may skip invisible pixels in a transparent window. Give
-// the panel a faint surface inside its outline, without filling the corners.
-private final class PanelInteractionSurface: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.addPath(monitorPanelShape.path(in: bounds).cgPath)
-        context.setFillColor(CGColor(gray: 0.5, alpha: 0.025))
-        context.fillPath()
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
     }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 final class StatusPanel: NSPanel {
@@ -38,35 +39,15 @@ final class StatusPanel: NSPanel {
 
     private static let preferredSize = NSSize(width: 340, height: 550)
     private weak var anchorButton: NSStatusBarButton?
-    private let backdrop = PanelBackdrop()
-    private let interactionSurface = PanelInteractionSurface()
     private var localMonitor: Any?
     private var globalMonitor: Any?
 
     init(state: PanelState) {
         super.init(contentRect: NSRect(origin: .zero, size: Self.preferredSize),
                    styleMask: [.borderless], backing: .buffered, defer: false)
-        let host = NSHostingController(rootView: AnchoredPanelContent(state: state))
-        host.sizingOptions = []
-        let container = NSViewController()
-        container.view = NSView(frame: NSRect(origin: .zero, size: Self.preferredSize))
-        backdrop.frame = container.view.bounds
-        backdrop.autoresizingMask = [.width, .height]
-        backdrop.material = .popover
-        backdrop.blendingMode = .behindWindow
-        backdrop.state = .active
-        backdrop.setAccessibilityElement(false)
-        interactionSurface.frame = container.view.bounds
-        interactionSurface.autoresizingMask = [.width, .height]
-        interactionSurface.setAccessibilityElement(false)
-        container.view.addSubview(interactionSurface)
-        if !supportsLiquidGlassPanel { container.view.addSubview(backdrop) }
-        container.addChild(host)
-        host.view.frame = container.view.bounds
-        host.view.autoresizingMask = [.width, .height]
-        container.view.addSubview(host.view)
-        contentViewController = container
-        appearance = nil // Follow the application's effective system appearance.
+        let preference = PanelAppearancePreference { [weak self] in self?.appearance = $0 }
+        contentView = PanelSurfaceView(frame: NSRect(origin: .zero, size: Self.preferredSize),
+                                       content: PanelContent(state: state, appearancePreference: preference))
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -119,7 +100,6 @@ final class StatusPanel: NSPanel {
         let panelFrame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
         if frame != panelFrame {
             setFrame(panelFrame, display: true)
-            interactionSurface.needsDisplay = true
         }
         invalidateShadow()
     }

@@ -218,7 +218,8 @@ private struct TrafficPlot: View {
 }
 
 // Use the same outline for the SwiftUI material, AppKit blur and mouse events.
-let monitorPanelShape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+let monitorPanelCornerRadius: CGFloat = 13
+let monitorPanelShape = RoundedRectangle(cornerRadius: monitorPanelCornerRadius, style: .continuous)
 
 var supportsLiquidGlassPanel: Bool {
 #if LIGHTMONITOR_LIQUID_GLASS
@@ -227,16 +228,16 @@ var supportsLiquidGlassPanel: Bool {
     return false
 }
 
-struct AnchoredPanelContent: View {
+struct PanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     let state: PanelState
+    let appearancePreference: PanelAppearancePreference
 
     var body: some View {
-        MonitorPanel(state: state)
+        MonitorPanel(state: state, appearancePreference: appearancePreference)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(monitorPanelShape)
             .background {
                 panelBackground
                     .allowsHitTesting(false)
@@ -286,6 +287,7 @@ struct MonitorPanel: View {
         return String(format: "%.1f%%", percent)
     }
     @ObservedObject var state: PanelState
+    @ObservedObject var appearancePreference: PanelAppearancePreference
     private var temperature: String { state.hardware?.temperature.map { String(format: "%.0f°C", $0) } ?? "—" }
     private var rpm: String {
         guard let fans = state.hardware?.fans else { return "—" }
@@ -296,11 +298,11 @@ struct MonitorPanel: View {
     }
     var body: some View {
         VStack(spacing: 0) {
+            panelHeader
             if state.page == .system {
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            sectionTitle("系统监控")
                             overview { category in
                                 state.ranking = category
                                 scroll.scrollTo("ranking", anchor: .top)
@@ -313,13 +315,6 @@ struct MonitorPanel: View {
                 }
                 .id(state.scrollSession)
             } else {
-                Button { state.page = .system } label: {
-                    Label("返回监控", systemImage: "chevron.left")
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                }
                 Rectangle().fill(palette.rule).frame(height: 1)
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
@@ -346,6 +341,38 @@ struct MonitorPanel: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .scrollIndicators(.never)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
+    }
+
+    private var panelHeader: some View {
+        HStack(spacing: 8) {
+            if state.page == .system {
+                Text("系统监控")
+                    .font(.system(size: 14, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                Button { state.page = .system } label: {
+                    Label("返回监控", systemImage: "chevron.left")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+            }
+            Spacer(minLength: 0)
+            Button(action: appearancePreference.cycle) {
+                Image(systemName: appearancePreference.mode.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(palette.controlAccent)
+                    .frame(width: 28, height: 26)
+                    .background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(palette.rule, lineWidth: 0.5) }
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("面板外观")
+            .accessibilityValue(appearancePreference.mode.title)
+            .accessibilityHint("切换为" + appearancePreference.mode.next.title)
+            .help("当前外观为" + appearancePreference.mode.title + "，点击切换为" + appearancePreference.mode.next.title)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 38)
     }
 
     private var updateNotice: some View {
