@@ -82,6 +82,17 @@ struct NetworkSampler {
     }
 }
 
+enum RankingScope: String {
+    case topTen, all
+
+    func visible<T>(_ ranked: [T]) -> ArraySlice<T> {
+        switch self {
+        case .topTen: return ranked.prefix(10)
+        case .all: return ranked[...]
+        }
+    }
+}
+
 struct AppUsage: Identifiable {
     let path: String
     var bytes: UInt64
@@ -145,10 +156,10 @@ struct AppUsageSampler {
                 parent = sample.parent
             }
         }
-        return Self.topApps(groups.values, cpuRanking: cpuRanking)
+        return Self.rankedApps(groups.values, cpuRanking: cpuRanking)
     }
 
-    static func topApps(_ apps: some Sequence<AppUsage>, cpuRanking: Bool) -> [AppUsage] {
+    static func rankedApps(_ apps: some Sequence<AppUsage>, cpuRanking: Bool) -> [AppUsage] {
         let sorted: [AppUsage]
         if cpuRanking {
             sorted = apps.filter { $0.cpuPercent != nil }.sorted {
@@ -157,7 +168,7 @@ struct AppUsageSampler {
         } else {
             sorted = apps.sorted { $0.bytes == $1.bytes ? $0.path < $1.path : $0.bytes > $1.bytes }
         }
-        return Array(sorted.prefix(10))
+        return sorted
     }
 }
 
