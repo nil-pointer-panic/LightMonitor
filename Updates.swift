@@ -30,13 +30,15 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var checking = false
     @Published private(set) var message = ""
     @Published private(set) var downloadURL: URL?
+    private var dismissal: Task<Void, Never>?
 
     func check() {
         guard !checking else { return }
+        dismissal?.cancel()
         checking = true
         message = ""
         downloadURL = nil
-        Task {
+        Task { [self] in
             defer { checking = false }
             do {
                 var request = URLRequest(url: URL(string: "https://api.github.com/repos/nil-pointer-panic/LightMonitor/releases/latest")!)
@@ -65,6 +67,11 @@ final class UpdateChecker: ObservableObject {
                     downloadURL = URL(string: "https://github.com/nil-pointer-panic/LightMonitor/releases/tag/" + release.tag_name)
                 } else {
                     message = "当前已是最新版本（" + currentText + "）"
+                    dismissal = Task { [weak self] in
+                        do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+                        catch { return }
+                        self?.message = ""
+                    }
                 }
             } catch {
                 message = "检查失败，请检查网络后重试"
