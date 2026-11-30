@@ -281,7 +281,7 @@ struct MonitorPanel: View {
                 Rectangle().fill(palette.rule).frame(height: 1)
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
-            if !updater.message.isEmpty {
+            if updater.noticeTag != nil || !updater.message.isEmpty {
                 updateNotice
                 Rectangle().fill(palette.rule).frame(height: 1)
             }
@@ -306,17 +306,39 @@ struct MonitorPanel: View {
 
     private var updateNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(updater.message).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if updater.installing {
-                    ProgressView().controlSize(.small)
-                } else if !updater.canInstall, let url = updater.downloadURL {
-                    Link("前往下载", destination: url).foregroundStyle(palette.upload)
+            if let tag = updater.noticeTag {
+                HStack {
+                    Text("发现新版本 " + tag)
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    if !updater.installing {
+                        Button { updater.dismissNotice() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.quiet)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭此版本的更新提示")
+                        .help("关闭此版本的更新提示")
+                    }
                 }
             }
-            .font(.caption)
-
+            if !updater.message.isEmpty || updater.installing || (!updater.canInstall && updater.downloadURL != nil) {
+                HStack(spacing: 8) {
+                    if !updater.message.isEmpty {
+                        Text(updater.message).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    if updater.installing {
+                        ProgressView().controlSize(.small)
+                    } else if !updater.canInstall, let url = updater.downloadURL {
+                        Link("前往下载", destination: url).foregroundStyle(palette.upload)
+                    }
+                }
+                .font(.caption)
+            }
             if updater.canInstall && !updater.installing {
                 Button { updater.install() } label: {
                     Label("安装更新", systemImage: "arrow.down.circle")
@@ -325,6 +347,7 @@ struct MonitorPanel: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .disabled(updater.checking)
             }
         }
         .padding(.horizontal, 16)
