@@ -125,7 +125,7 @@ struct AppUsageSampler {
                     ProcessSample(parent: parent, app: root, usage: usage)
             }, output)
         }
-        defer { previous = cpuRanking ? samples : [:]; timestamp = cpuRanking ? now : nil }
+        defer { previous = samples; timestamp = now }
         let cores = max(1, ProcessInfo.processInfo.activeProcessorCount)
         var groups: [String: AppUsage] = [:]
         for (pid, process) in samples {
@@ -136,7 +136,7 @@ struct AppUsageSampler {
                 if let path = sample.app {
                     var group = groups[path] ?? AppUsage(path: path, bytes: 0)
                     group.bytes += usage.footprint
-                    if cpuRanking, let timestamp, now > timestamp {
+                    if let timestamp, now > timestamp {
                         let old = previous[pid]?.usage
                         var delta: UInt64?
                         if let old, old.readable != 0, old.start_ticks == usage.start_ticks,
