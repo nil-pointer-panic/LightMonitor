@@ -1,15 +1,16 @@
-# 轻监控
+# LightMonitor
 
-**[下载轻监控最新版（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)**
+**[下载LightMonitor最新版（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)**
 
 适用于运行 macOS 14 或更高版本的 Apple 芯片和 Intel Mac。
 
-1. 双击下载的 ZIP 文件解压，将「轻监控.app」拖入「应用程序」文件夹。
-2. 从「应用程序」打开「轻监控」，点击菜单栏上的 CPU 或网速读数即可展开面板。
+1. 双击下载的 ZIP 文件解压，将「LightMonitor.app」拖入「应用程序」文件夹。
+   从旧版升级时，先退出「轻监控」，再将旧的 `轻监控.app` 移出「应用程序」，避免同时保留两份。
+2. 从「应用程序」打开「LightMonitor」，点击菜单栏上的 CPU 或网速读数即可展开面板。
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-轻监控是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 系统的浅色、深色及自动切换设置。
+LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 系统的浅色、深色及自动切换设置。
 
 ## 界面预览
 
@@ -23,7 +24,9 @@
 
 ## 检查更新
 
-点击面板底部的「检查更新」可查询 GitHub 最新正式版本。发现新版后，点击「前往下载」打开对应发布页，下载 ZIP 并退出旧版后替换应用。
+点击面板底部的「检查更新」可查询 GitHub 最新正式版本。自 1.0.3 起，发现具有有效更新签名的新版时，可点击「安装更新」，下载并验证更新包后自动退出、替换并重启应用。旧版在新版确认启动前保留；替换或打开应用失败时尝试恢复旧版。启动未确认时保留备份，供手动恢复。
+
+应用须位于 `/Applications` 或 `~/Applications` 且当前用户具有写入权限。旧版、未配置更新公钥的本地构建、不含签名的版本或权限不足时，仍提供「前往下载」入口。签名验证失败时拒绝安装，不移除系统安全隔离属性，也不申请管理员权限。1.0.2 及更早的版本需先手动升级。
 
 ## 构建与运行
 
@@ -31,7 +34,7 @@
 
 ```sh
 ./build.sh
-open "build/轻监控.app"
+open "build/LightMonitor.app"
 ```
 
 构建脚本默认编译本机架构并签名。启动后，从菜单栏打开面板，右下角的电源按钮可退出应用。
@@ -39,23 +42,38 @@ open "build/轻监控.app"
 如需本地构建同时支持 Apple 芯片和 Intel Mac 的通用版：
 
 ```sh
-./build.sh "build/轻监控.app" universal
+./build.sh "build/LightMonitor.app" universal
 ```
 
 ## 自动构建与发布
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。只有推送版本 Tag 才会创建正式 Release。
 
-发布前更新并提交 `Info.plist` 中的 `CFBundleShortVersionString`（例如 1.0.2）和递增的 `CFBundleVersion`，合并到 main 后推送对应 Tag：
+发布前更新并提交 `Info.plist` 中的 `CFBundleShortVersionString`（例如 1.0.3）和递增的 `CFBundleVersion`，合并到 main 后推送对应 Tag：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.2
-git push origin v1.0.2
+git tag v1.0.3
+git push origin v1.0.3
 ```
 
-工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，最后上传到 GitHub Release。无需额外配置个人访问令牌；发布任务使用 GitHub 提供的临时令牌。应用尚未经过 Apple 公证。
+工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
+
+### 首次配置更新签名（仅维护者）
+
+在 macOS 的项目目录执行一次：
+
+```sh
+./scripts/update-signing.sh generate "$HOME/.lightmonitor-update-key" UpdatePublicKey.txt
+gh secret set LIGHTMONITOR_UPDATE_PRIVATE_KEY < "$HOME/.lightmonitor-update-key"
+git add UpdatePublicKey.txt
+git commit -m "chore: configure trusted update public key"
+```
+
+也可在仓库 Settings → Secrets and variables → Actions 中手动添加 `LIGHTMONITOR_UPDATE_PRIVATE_KEY`，值为私钥文件中的 Base64 文本。只提交公钥文件，私钥须在仓库之外安全保存并备份。后续版本继续使用同一密钥；不可随意替换公钥，否则已安装版本无法验证更新。发布工作流缺少密钥或密钥不匹配时会失败，不生成未签名的正式 Release。无需额外配置个人访问令牌，发布任务使用 GitHub 提供的临时令牌。
+
+`./scripts/update-signing.sh self-test` 可测试有效签名、错误公钥及篡改文件。
 
 ## 监控指标
 
@@ -70,6 +88,6 @@ git push origin v1.0.2
 
 ## 卸载残留
 
-开启「卸载嗅探」后，将应用从 `/Applications` 或 `~/Applications` 移到废纸篓，轻监控会在短暂等待后复查安装状态，再按应用标识查找当前用户资源库中的缓存、偏好设置等残留。
+开启「卸载嗅探」后，将应用从 `/Applications` 或 `~/Applications` 移到废纸篓，LightMonitor会在短暂等待后复查安装状态，再按应用标识查找当前用户资源库中的缓存、偏好设置等残留。
 
 发现匹配项时，菜单栏面板会列出文件路径。可以逐项勾选，也可以点击「全选」。选择「保留」会忽略所选项目并保留原文件。选择「删除」会把所选项目移到废纸篓。未勾选的项目继续留在待确认列表中。

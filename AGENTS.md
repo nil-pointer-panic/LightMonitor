@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件适用于 LightMonitor（轻监控）仓库的所有开发、维护及发布任务。
+本文件适用于 LightMonitor仓库的所有开发、维护及发布任务。
 
 ## 项目约定
 
@@ -29,6 +29,8 @@
 - [ ] 整理本次 Release 更新说明，确保用户可见的功能及修复有记录。
 - [ ] 确认版本号、Git Tag（`vX.Y.Z`）和发布包名（`LightMonitor-X.Y.Z-macOS-universal.zip`）完全一致，且目标 Tag / Release 不与已有版本冲突。
 - [ ] 确认 PR 的 GitHub Actions 构建成功，通用二进制包含 arm64 和 x86_64，签名校验通过。
+- [ ] 正式更新包必须具有 Ed25519 签名（`.zip.sig`），应用内置的 `UpdatePublicKey.txt` 必须与发布私钥匹配；不得在仓库中提交私钥，不得绕过签名校验。
+- [ ] 自动更新涉及下载、签名、替换、重启、回滚时，验证正常安装、篡改包、错误签名、权限不足和启动失败；未完成本机验证不得宣称已通过。
 - [ ] 如改动涉及界面，检查系统浅色、深色以及运行期间切换外观；如涉及更新检查，验证应用能正确读取自身版本并判断新版本。
 
 ### 发布及发布后
@@ -43,12 +45,12 @@
 ```sh
 # 本机架构
 ./build.sh
-open "build/轻监控.app"
+open "build/LightMonitor.app"
 
 # 通用版
-./build.sh "build/轻监控.app" universal
-xcrun lipo "build/轻监控.app/Contents/MacOS/LightMonitor" -verify_arch arm64 x86_64
-codesign --verify --strict "build/轻监控.app"
+./build.sh "build/LightMonitor.app" universal
+xcrun lipo "build/LightMonitor.app/Contents/MacOS/LightMonitor" -verify_arch arm64 x86_64
+codesign --verify --strict "build/LightMonitor.app"
 ```
 
 GitHub Actions 配置位于 `.github/workflows/release.yml`：PR 和手动触发仅构建测试产物，推送版本 Tag 才发布正式 Release。发布权限应仅授予发布任务，不在仓库中提交 Token、证书或其他密钥。

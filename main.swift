@@ -68,6 +68,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.timer = timer
         timer.resume()
+        UpdateInstaller.markLaunchReady()
     }
 
     private func showStatus(rate: Rate?, cpu: Double?, pressure: Pressure) {
@@ -80,7 +81,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let load = cpu.map { String(format: "%.0f%%", $0) } ?? "—"
         let info = "CPU " + load + "，内存压力" + pressure.name + "，上传 " + speed(rate?.up) + "，下载 " + speed(rate?.down)
         button.toolTip = info
-        button.setAccessibilityLabel("轻监控，" + info)
+        button.setAccessibilityLabel("LightMonitor，" + info)
     }
 
     @objc private func toggle() {

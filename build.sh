@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd -- "${0:A:h}"
-destination=${1:-"$PWD/build/轻监控.app"}
+destination=${1:-"$PWD/build/LightMonitor.app"}
 mode=${2:-native}
 case "$mode" in
     native) archs=("$(uname -m)") ;;
@@ -18,7 +18,7 @@ for arch in "${archs[@]}"; do
     mkdir -p "$work"
     target="$arch-apple-macos14.0"
     xcrun clang -target "$target" -O2 -c Metrics.c -o "$work/Metrics.o"
-    xcrun swiftc -O -target "$target" -module-cache-path "$work/cache" -import-objc-header Metrics.h -framework IOKit Sampling.swift MenuSpeed.swift Disk.swift Uninstall.swift Updates.swift Panel.swift StatusPanel.swift main.swift "$work/Metrics.o" -o "$work/LightMonitor"
+    xcrun swiftc -O -target "$target" -module-cache-path "$work/cache" -import-objc-header Metrics.h -framework IOKit Sampling.swift MenuSpeed.swift Disk.swift Uninstall.swift UpdateSignature.swift UpdateInstaller.swift Updates.swift Panel.swift StatusPanel.swift main.swift "$work/Metrics.o" -o "$work/LightMonitor"
 done
 
 executable="$destination/Contents/MacOS/LightMonitor"
@@ -30,5 +30,11 @@ else
 fi
 
 cp Info.plist "$destination/Contents/Info.plist"
+mkdir -p "$destination/Contents/Resources"
+if [[ -f UpdatePublicKey.txt ]]; then
+    cp UpdatePublicKey.txt "$destination/Contents/Resources/UpdatePublicKey.txt"
+else
+    rm -f "$destination/Contents/Resources/UpdatePublicKey.txt"
+fi
 /usr/bin/codesign --force --sign - "$destination"
 /usr/bin/codesign --verify --strict "$destination"
