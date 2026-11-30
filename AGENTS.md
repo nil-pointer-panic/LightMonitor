@@ -35,7 +35,7 @@
 
 ### 发布及发布后
 
-- [ ] 正式发布仅从已验证并合入 main 的代码推送对应版本 Tag；未获得明确发布指令时，不自动推送 Tag、创建正式 Release 或合并 PR。
+- [ ] 正式发布只从已验证且合入 main 的代码进行，可用匹配版本的 `release: vX.Y.Z` 合并提交标题触发，或手动推送对应 Tag；未获得明确发布指令时，不自动推送 Tag、创建正式 Release 或合并 PR。
 - [ ] 检查 `.github/workflows/release.yml` 的构建和发布任务均成功。
 - [ ] 确认 GitHub Release 包含正确的通用版 ZIP、版本号、更新说明及安装提示（当前采用 ad-hoc 签名，未经 Apple 公证）。
 - [ ] 确认 README 下载入口可访问正确版本；解压发布包后检查应用版本和启动情况，并验证应用内「检查更新」功能。
@@ -53,4 +53,4 @@ xcrun lipo "build/LightMonitor.app/Contents/MacOS/LightMonitor" -verify_arch arm
 codesign --verify --strict "build/LightMonitor.app"
 ```
 
-GitHub Actions 配置位于 `.github/workflows/release.yml`：PR 和手动触发仅构建测试产物，推送版本 Tag 才发布正式 Release。发布权限应仅授予发布任务，不在仓库中提交 Token、证书或其他密钥。
+GitHub Actions 配置位于 `.github/workflows/release.yml`：PR 和手动触发仅构建测试产物；推送版本 Tag 或使用匹配版本的发布标题合入 main 才发布正式 Release。发布权限应仅授予发布任务，不在仓库中提交 Token、证书或其他密钥。
