@@ -143,20 +143,53 @@ private struct TrafficPlot: View {
     }
 }
 
+private struct AnchoredPanelShape: Shape {
+    let tipX: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let top = min(10, rect.height)
+        let r = max(0, min(13, min(rect.width, rect.height - top) / 2))
+        let x = min(max(tipX, r + 9), max(r + 9, rect.width - r - 9))
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        path.move(to: CGPoint(x: r, y: top))
+        path.addLine(to: CGPoint(x: x - 9, y: top))
+        path.addLine(to: CGPoint(x: x, y: 0))
+        path.addLine(to: CGPoint(x: x + 9, y: top))
+        path.addLine(to: CGPoint(x: w - r, y: top))
+        path.addQuadCurve(to: CGPoint(x: w, y: top + r), control: CGPoint(x: w, y: top))
+        path.addLine(to: CGPoint(x: w, y: h - r))
+        path.addQuadCurve(to: CGPoint(x: w - r, y: h), control: CGPoint(x: w, y: h))
+        path.addLine(to: CGPoint(x: r, y: h))
+        path.addQuadCurve(to: CGPoint(x: 0, y: h - r), control: CGPoint(x: 0, y: h))
+        path.addLine(to: CGPoint(x: 0, y: top + r))
+        path.addQuadCurve(to: CGPoint(x: r, y: top), control: CGPoint(x: 0, y: top))
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct AnchoredPanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @ObservedObject var state: PanelState
+
     var body: some View {
-        VStack(spacing: 0) {
-            Path { path in
-                path.move(to: CGPoint(x: state.tipX - 9, y: 10))
-                path.addLine(to: CGPoint(x: state.tipX, y: 0))
-                path.addLine(to: CGPoint(x: state.tipX + 9, y: 10))
-                path.closeSubpath()
-            }.fill(palette.surface).frame(height: 10).accessibilityHidden(true)
-            MonitorPanel(state: state).clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        let shape = AnchoredPanelShape(tipX: state.tipX)
+        MonitorPanel(state: state)
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if reduceTransparency {
+                    shape.fill(palette.surface)
+                } else {
+                    shape.fill(.regularMaterial)
+                        .overlay { shape.fill(palette.surface.opacity(0.76)) }
+                }
+            }
+            .clipShape(shape)
     }
 }
 
@@ -170,7 +203,12 @@ struct MonitorPanel: View {
     @AppStorage("diskRankingScope") private var diskRankingScope = RankingScope.topTen
     private let physicalMemory = ProcessInfo.processInfo.physicalMemory
     private func memoryValue(_ bytes: UInt64) -> String {
-        guard memoryAsPercent else { return capacity(Int64(bytes)) }
+        memoryAsPercent ? memoryPercent(bytes) : capacity(Int64(bytes))
+    }
+    private func cpuValue(_ percent: Double?) -> String {
+        percent.map { String(format: "%.1f%%", $0) } ?? "—"
+    }
+    private func memoryPercent(_ bytes: UInt64) -> String {
         guard physicalMemory > 0 else { return "—" }
         let percent = 100 * Double(bytes) / Double(physicalMemory)
         if bytes > 0 && percent < 0.1 { return "< 0.1%" }
@@ -242,7 +280,7 @@ struct MonitorPanel: View {
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
              .frame(height: 34).background(palette.footer)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-         .background(palette.surface).foregroundStyle(palette.foreground).buttonStyle(.plain)
+         .foregroundStyle(palette.foreground).buttonStyle(.plain)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -384,10 +422,11 @@ struct MonitorPanel: View {
             case .cpu:
                 LazyVStack(spacing: 0) {
                     if let apps = state.cpuApps, !apps.isEmpty {
-                        ForEach(cpuRankingScope.visible(apps)) { app in
-                            if let percent = app.cpuPercent {
-                                row(app.name, String(format: "%.1f%%", percent), path: app.path)
-                            }
+                        metricTableHeader("CPU %", "内存 %")
+                        ForEach(cpuRankingScope.visible(apps).indices, id: \.self) { index in
+                            let app = apps[index]
+                            metricTableRow(app.name, cpuValue(app.cpuPercent), memoryPercent(app.bytes),
+                                           path: app.path, shaded: index.isMultiple(of: 2) == false)
                         }
                     } else {
                         Text(state.cpuApps == nil ? "正在采样 CPU…" : "暂无可读取的应用 CPU 数据")
@@ -396,8 +435,16 @@ struct MonitorPanel: View {
                 }.id("cpu-ranking")
             case .memory:
                 LazyVStack(spacing: 0) {
-                    ForEach(memoryRankingScope.visible(state.memoryApps)) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
-                    if state.memoryApps.isEmpty { Text("等待读取应用内存").foregroundStyle(palette.quiet).padding() }
+                    if state.memoryApps.isEmpty {
+                        Text("等待读取应用内存").foregroundStyle(palette.quiet).padding()
+                    } else {
+                        metricTableHeader(memoryAsPercent ? "内存 %" : "内存", "CPU %")
+                        ForEach(memoryRankingScope.visible(state.memoryApps).indices, id: \.self) { index in
+                            let app = state.memoryApps[index]
+                            metricTableRow(app.name, memoryValue(app.bytes), cpuValue(app.cpuPercent),
+                                           path: app.path, shaded: index.isMultiple(of: 2) == false)
+                        }
+                    }
                 }.id("memory-ranking")
             case .disk:
                 LazyVStack(spacing: 0) {
@@ -411,6 +458,33 @@ struct MonitorPanel: View {
          .onAppear { if state.ranking == .disk && !state.scanned { state.scan?() } }
          .onChange(of: state.ranking) { _, r in if r == .disk && !state.scanned { state.scan?() } }
     }
+    private func metricTableHeader(_ primary: String, _ secondary: String) -> some View {
+        HStack(spacing: 6) {
+            Text("应用").frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 3) {
+                Text(primary)
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
+            }.frame(width: 70, alignment: .trailing)
+            Text(secondary).frame(width: 54, alignment: .trailing)
+        }
+        .font(.caption).foregroundStyle(palette.quiet)
+        .padding(.horizontal, 6).padding(.vertical, 5)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func metricTableRow(_ name: String, _ primary: String, _ secondary: String,
+                                path: String, shaded: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(primary).monospacedDigit().frame(width: 70, alignment: .trailing)
+            Text(secondary).monospacedDigit().foregroundStyle(palette.quiet)
+                .frame(width: 54, alignment: .trailing)
+        }
+        .font(.system(size: 12)).padding(.horizontal, 6).padding(.vertical, 6)
+        .background { if shaded { RoundedRectangle(cornerRadius: 5).fill(palette.footer) } }
+        .help(path)
+    }
+
     private func row(_ name: String, _ amount: String, path: String) -> some View {
         HStack { Text(name).lineLimit(1); Spacer(); Text(amount).monospacedDigit().foregroundStyle(palette.quiet) }
             .font(.system(size: 12)).padding(.vertical, 7).overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }.help(path)
