@@ -47,7 +47,7 @@ open "build/轻监控.app"
 
 # 通用版
 ./build.sh "build/轻监控.app" universal
-xcrun lipo -verify_arch arm64 x86_64 "build/轻监控.app/Contents/MacOS/LightMonitor"
+xcrun lipo "build/轻监控.app/Contents/MacOS/LightMonitor" -verify_arch arm64 x86_64
 codesign --verify --strict "build/轻监控.app"
 ```
 

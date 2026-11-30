@@ -24,7 +24,7 @@ done
 executable="$destination/Contents/MacOS/LightMonitor"
 if [[ "$mode" == universal ]]; then
     xcrun lipo -create "$scratch/arm64/LightMonitor" "$scratch/x86_64/LightMonitor" -output "$executable"
-    xcrun lipo -verify_arch arm64 x86_64 "$executable"
+    xcrun lipo "$executable" -verify_arch arm64 x86_64
 else
     cp "$scratch/${archs[1]}/LightMonitor" "$executable"
 fi
