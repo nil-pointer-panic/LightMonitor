@@ -145,12 +145,19 @@ struct AppUsageSampler {
                 parent = sample.parent
             }
         }
+        return Self.topApps(groups.values, cpuRanking: cpuRanking)
+    }
+
+    static func topApps(_ apps: some Sequence<AppUsage>, cpuRanking: Bool) -> [AppUsage] {
+        let sorted: [AppUsage]
         if cpuRanking {
-            return groups.values.filter { $0.cpuPercent != nil }.sorted {
+            sorted = apps.filter { $0.cpuPercent != nil }.sorted {
                 $0.cpuPercent == $1.cpuPercent ? $0.path < $1.path : ($0.cpuPercent ?? 0) > ($1.cpuPercent ?? 0)
             }
+        } else {
+            sorted = apps.sorted { $0.bytes == $1.bytes ? $0.path < $1.path : $0.bytes > $1.bytes }
         }
-        return groups.values.sorted { $0.bytes == $1.bytes ? $0.path < $1.path : $0.bytes > $1.bytes }
+        return Array(sorted.prefix(10))
     }
 }
 
