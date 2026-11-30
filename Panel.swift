@@ -28,7 +28,6 @@ final class PanelState: ObservableObject {
     var refreshCapacity: (() -> Void)?
     @Published var history: [Rate?] = []
     @Published var cpuApps: [AppUsage]?
-    @Published var cpuRankingRefreshing = false
     @Published var memoryApps: [AppUsage] = []
     @Published var packages: [DiskApp] = []
     @Published var scanning = false
@@ -340,7 +339,7 @@ struct MonitorPanel: View {
                     }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                      .help("百分比为应用物理内存足迹占本机物理内存的比例")
                 } else {
-                    Text(state.cpuRankingRefreshing && state.cpuApps != nil ? "整机 CPU · 上次采样" : "整机 CPU 占比")
+                    Text("整机 CPU 占比")
                         .foregroundStyle(palette.quiet)
                 }
             }.font(.caption)
