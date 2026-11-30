@@ -8,7 +8,6 @@ enum Ranking { case cpu, memory, disk }
 final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
     @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
-    @Published var tipX: CGFloat = 170
     @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
@@ -72,14 +71,14 @@ private struct PanelPalette {
         isDark ? Color(red: 28 / 255, green: 29 / 255, blue: 32 / 255) : .white
     }
     var glassWash: LinearGradient {
-        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.86),
-                                surface.opacity(isDark ? 0.56 : 0.74)],
+        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.63),
+                                surface.opacity(isDark ? 0.56 : 0.49)],
                        startPoint: .top, endPoint: .bottom)
     }
     var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }
     var rule: Color { foreground.opacity(isDark ? 0.15 : 0.12) }
     var stripe: Color { foreground.opacity(isDark ? 0.055 : 0.035) }
-    var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.32) }
+    var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.22) }
     var amber: Color {
         isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
     }
@@ -146,32 +145,8 @@ private struct TrafficPlot: View {
     }
 }
 
-struct AnchoredPanelShape: Shape {
-    let tipX: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let top = min(10, rect.height)
-        let r = max(0, min(13, min(rect.width, rect.height - top) / 2))
-        let x = min(max(tipX, r + 9), max(r + 9, rect.width - r - 9))
-        let w = rect.width
-        let h = rect.height
-        var path = Path()
-        path.move(to: CGPoint(x: r, y: top))
-        path.addLine(to: CGPoint(x: x - 9, y: top))
-        path.addLine(to: CGPoint(x: x, y: 0))
-        path.addLine(to: CGPoint(x: x + 9, y: top))
-        path.addLine(to: CGPoint(x: w - r, y: top))
-        path.addQuadCurve(to: CGPoint(x: w, y: top + r), control: CGPoint(x: w, y: top))
-        path.addLine(to: CGPoint(x: w, y: h - r))
-        path.addQuadCurve(to: CGPoint(x: w - r, y: h), control: CGPoint(x: w, y: h))
-        path.addLine(to: CGPoint(x: r, y: h))
-        path.addQuadCurve(to: CGPoint(x: 0, y: h - r), control: CGPoint(x: 0, y: h))
-        path.addLine(to: CGPoint(x: 0, y: top + r))
-        path.addQuadCurve(to: CGPoint(x: r, y: top), control: CGPoint(x: 0, y: top))
-        path.closeSubpath()
-        return path
-    }
-}
+// Use the same outline for the SwiftUI material, AppKit blur and mouse events.
+let monitorPanelShape = RoundedRectangle(cornerRadius: 13, style: .continuous)
 
 var supportsLiquidGlassPanel: Bool {
 #if LIGHTMONITOR_LIQUID_GLASS
@@ -184,32 +159,29 @@ struct AnchoredPanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
-    @ObservedObject var state: PanelState
+    let state: PanelState
 
     var body: some View {
-        let shape = AnchoredPanelShape(tipX: state.tipX)
         MonitorPanel(state: state)
-            .padding(.top, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(shape)
+            .clipShape(monitorPanelShape)
             .background {
-                panelBackground(in: shape)
+                panelBackground
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
     }
 
     @ViewBuilder
-    private func panelBackground(in shape: AnchoredPanelShape) -> some View {
+    private var panelBackground: some View {
         if reduceTransparency {
-            shape.fill(palette.surface)
+            monitorPanelShape.fill(palette.surface)
         } else {
-            // Keep the same translucent wash from the arrow to the foot of the panel.
-            // On older systems StatusPanel supplies the blur behind this view.
-            let wash = shape.fill(palette.glassWash)
+            // Leave the native highlight visible around the light panel.
+            let wash = monitorPanelShape.inset(by: palette.isDark ? 0 : 1).fill(palette.glassWash)
 #if LIGHTMONITOR_LIQUID_GLASS
             if #available(macOS 26.0, *) {
-                wash.glassEffect(.regular, in: shape)
+                wash.glassEffect(.regular, in: monitorPanelShape)
             } else {
                 wash
             }
