@@ -111,7 +111,7 @@ final class StatusPanel: NSPanel {
         let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
         let margin: CGFloat = 4
         let visible = screen.visibleFrame
-        let top = anchor.minY - margin
+        let top = min(anchor.minY, visible.maxY) - margin
         var size = Self.preferredSize
         size.height = min(size.height, max(1, top - visible.minY - margin))
         let x = min(max(anchor.midX - size.width / 2, visible.minX + margin),

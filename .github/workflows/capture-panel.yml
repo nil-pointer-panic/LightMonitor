@@ -81,7 +81,7 @@ jobs:
             # Include side margins to show the window's actual desktop backdrop.
             left=$(( x >= 18 ? x - 18 : 0 ))
             width=$(( w + x - left ))
-            top=$(( y >= 8 ? y - 8 : 0 ))
+            top=$(( y >= 38 ? y - 38 : 0 ))
             screencapture -x -R"$left,$top,$width,$((h + y - top + 14))" "previews/monitor-$mode.png"
             sips -g pixelWidth -g pixelHeight "previews/monitor-$mode.png"
           done
