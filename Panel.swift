@@ -328,6 +328,9 @@ struct MonitorPanel: View {
                 }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
+                if state.ranking != .disk {
+                    Text("前 10").foregroundStyle(palette.quiet)
+                }
                 if state.ranking == .disk {
                     Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }.disabled(state.scanning)
                 } else if state.ranking == .memory {
@@ -361,25 +364,32 @@ struct MonitorPanel: View {
                     Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(palette.upload)
                 }.font(.caption2).foregroundStyle(palette.quiet)
             }
-            LazyVStack(spacing: 0) {
-                if state.ranking == .cpu {
+            switch state.ranking {
+            case .cpu:
+                VStack(spacing: 0) {
                     if let apps = state.cpuApps, !apps.isEmpty {
                         ForEach(apps) { app in
-                            row(app.name, String(format: "%.1f%%", app.cpuPercent ?? 0), path: app.path)
+                            if let percent = app.cpuPercent {
+                                row(app.name, String(format: "%.1f%%", percent), path: app.path)
+                            }
                         }
                     } else {
                         Text(state.cpuApps == nil ? "正在采样 CPU…" : "暂无可读取的应用 CPU 数据")
                             .foregroundStyle(palette.quiet).padding()
                     }
-                } else if state.ranking == .memory {
+                }.id("cpu-ranking")
+            case .memory:
+                VStack(spacing: 0) {
                     ForEach(state.memoryApps) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
                     if state.memoryApps.isEmpty { Text("等待读取应用内存").foregroundStyle(palette.quiet).padding() }
-                } else {
+                }.id("memory-ranking")
+            case .disk:
+                LazyVStack(spacing: 0) {
                     ForEach(state.packages) { app in
                         row(app.url.deletingPathExtension().lastPathComponent, (app.partial ? "部分 " : "") + (app.bytes.map(capacity) ?? "—"), path: app.url.path)
                     }
                     if state.packages.isEmpty { Text(state.scanning ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(palette.quiet).padding() }
-                }
+                }.id("disk-ranking")
             }
         }.padding(14)
          .onAppear { if state.ranking == .disk && !state.scanned { state.scan?() } }
