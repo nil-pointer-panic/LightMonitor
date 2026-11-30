@@ -165,6 +165,9 @@ struct MonitorPanel: View {
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @StateObject private var updater = UpdateChecker()
     @AppStorage("memoryRankingAsPercent") private var memoryAsPercent = false
+    @AppStorage("cpuRankingScope") private var cpuRankingScope = RankingScope.topTen
+    @AppStorage("memoryRankingScope") private var memoryRankingScope = RankingScope.topTen
+    @AppStorage("diskRankingScope") private var diskRankingScope = RankingScope.topTen
     private let physicalMemory = ProcessInfo.processInfo.physicalMemory
     private func memoryValue(_ bytes: UInt64) -> String {
         guard memoryAsPercent else { return capacity(Int64(bytes)) }
@@ -317,6 +320,14 @@ struct MonitorPanel: View {
         }
     }
 
+    private var rankingScope: Binding<RankingScope> {
+        switch state.ranking {
+        case .cpu: return $cpuRankingScope
+        case .memory: return $memoryRankingScope
+        case .disk: return $diskRankingScope
+        }
+    }
+
     private var ranking: some View {
         VStack(spacing: 9) {
             HStack {
@@ -327,18 +338,23 @@ struct MonitorPanel: View {
                 }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
-                if state.ranking != .disk {
-                    Text("前 10").foregroundStyle(palette.quiet)
-                }
                 if state.ranking == .disk {
                     Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }.disabled(state.scanning)
-                } else if state.ranking == .memory {
+                }
+            }.font(.caption)
+            HStack {
+                Picker("排行显示范围", selection: rankingScope) {
+                    Text("前 10").tag(RankingScope.topTen)
+                    Text("全部").tag(RankingScope.all)
+                }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                Spacer()
+                if state.ranking == .memory {
                     Picker("内存显示单位", selection: $memoryAsPercent) {
                         Text("数值").tag(false)
                         Text("百分比").tag(true)
                     }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                      .help("百分比为应用物理内存足迹占本机物理内存的比例")
-                } else {
+                } else if state.ranking == .cpu {
                     Text("整机 CPU 占比")
                         .foregroundStyle(palette.quiet)
                 }
@@ -365,9 +381,9 @@ struct MonitorPanel: View {
             }
             switch state.ranking {
             case .cpu:
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     if let apps = state.cpuApps, !apps.isEmpty {
-                        ForEach(apps) { app in
+                        ForEach(cpuRankingScope.visible(apps)) { app in
                             if let percent = app.cpuPercent {
                                 row(app.name, String(format: "%.1f%%", percent), path: app.path)
                             }
@@ -378,13 +394,13 @@ struct MonitorPanel: View {
                     }
                 }.id("cpu-ranking")
             case .memory:
-                VStack(spacing: 0) {
-                    ForEach(state.memoryApps) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
+                LazyVStack(spacing: 0) {
+                    ForEach(memoryRankingScope.visible(state.memoryApps)) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
                     if state.memoryApps.isEmpty { Text("等待读取应用内存").foregroundStyle(palette.quiet).padding() }
                 }.id("memory-ranking")
             case .disk:
                 LazyVStack(spacing: 0) {
-                    ForEach(state.packages) { app in
+                    ForEach(diskRankingScope.visible(state.packages)) { app in
                         row(app.url.deletingPathExtension().lastPathComponent, (app.partial ? "部分 " : "") + (app.bytes.map(capacity) ?? "—"), path: app.url.path)
                     }
                     if state.packages.isEmpty { Text(state.scanning ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(palette.quiet).padding() }
