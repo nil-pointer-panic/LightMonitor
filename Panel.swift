@@ -68,7 +68,7 @@ private struct PanelPalette {
 
     var foreground: Color { isDark ? .white : Color(red: 0.12, green: 0.13, blue: 0.17) }
     var surface: Color {
-        isDark ? Color(red: 0.142, green: 0.148, blue: 0.191) : Color(red: 0.965, green: 0.97, blue: 0.985)
+        isDark ? Color(red: 0.142, green: 0.148, blue: 0.191) : .white
     }
     var rule: Color { foreground.opacity(isDark ? 0.10 : 0.13) }
     var footer: Color { foreground.opacity(0.055) }
@@ -185,7 +185,7 @@ struct AnchoredPanelContent: View {
                 if reduceTransparency {
                     shape.fill(palette.surface)
                 } else {
-                    shape.fill(palette.surface.opacity(palette.isDark ? 0.30 : 0.36))
+                    shape.fill(palette.surface.opacity(palette.isDark ? 0.30 : 0.56))
                 }
             }
             .clipShape(shape)
@@ -279,6 +279,7 @@ struct MonitorPanel: View {
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
              .frame(height: 34).background(palette.footer)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+         .scrollIndicators(.hidden)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
     }
 
