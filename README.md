@@ -1,13 +1,13 @@
 # 轻监控
 
-**[下载轻监控 1.0（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/download/v1.0/LightMonitor-1.0-macOS-universal.zip)**
+**[下载轻监控 1.0.1（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/download/v1.0.1/LightMonitor-1.0.1-macOS-universal.zip)**
 
 适用于运行 macOS 14 或更高版本的 Apple 芯片和 Intel Mac。
 
 1. 双击下载的 ZIP 文件解压，将「轻监控.app」拖入「应用程序」文件夹。
 2. 从「应用程序」打开「轻监控」，点击菜单栏上的 CPU 或网速读数即可展开面板。
 
-首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/tag/v1.0)。
+首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/tag/v1.0.1)。
 
 轻监控是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。
 

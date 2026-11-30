@@ -27,7 +27,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        bar = NSStatusBar.system.statusItem(withLength: MenuSpeed.itemWidth)
+        bar = NSStatusBar.system.statusItem(withLength: MenuSpeed.imageSize.width)
         if let button = bar.button {
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
@@ -75,7 +75,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         button.image = MenuSpeed.image(for: rate, cpu: cpu)
         let marginX = (button.bounds.width - MenuSpeed.imageSize.width) / 2
         let marginY = (button.bounds.height - MenuSpeed.imageSize.height) / 2
-        dot.frame = NSRect(x: marginX + 21, y: marginY + (button.isFlipped ? 14 : 2), width: 6, height: 6)
+        dot.frame = NSRect(x: marginX + 18, y: marginY + (button.isFlipped ? 14 : 2), width: 6, height: 6)
         dot.layer?.backgroundColor = pressure.color.cgColor
         let load = cpu.map { String(format: "%.0f%%", $0) } ?? "—"
         let info = "CPU " + load + "，内存压力" + pressure.name + "，上传 " + speed(rate?.up) + "，下载 " + speed(rate?.down)

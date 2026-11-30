@@ -2,8 +2,7 @@ import AppKit
 import CoreText
 
 enum MenuSpeed {
-    static let itemWidth: CGFloat = 80
-    static let imageSize = NSSize(width: 76, height: 22)
+    static let imageSize = NSSize(width: 68, height: 22)
 
     static func reading(_ bytes: Double?) -> (number: String, unit: String) {
         guard let bytes, bytes.isFinite, bytes >= 0 else { return ("—", "") }
@@ -27,13 +26,17 @@ enum MenuSpeed {
             let percent = NSAttributedString(string: number, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.black
             ])
-            percent.draw(at: NSPoint(x: (31 - percent.size().width) / 2, y: 9))
-            ("CPU" as NSString).draw(at: NSPoint(x: 3, y: 0), withAttributes: [
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 9)
+            ctx.scaleBy(x: min(1, 28 / percent.size().width), y: 1)
+            percent.draw(at: .zero)
+            ctx.restoreGState()
+            ("CPU" as NSString).draw(at: NSPoint(x: 0, y: 0), withAttributes: [
                 .font: NSFont.systemFont(ofSize: 7.5, weight: .medium), .foregroundColor: NSColor.black
             ])
             ctx.saveGState()
             defer { ctx.restoreGState() }
-            ctx.translateBy(x: 36, y: 0)
+            ctx.translateBy(x: 29, y: 0)
             draw(rate?.up, upload: true, baseline: 13.0, in: ctx)
             draw(rate?.down, upload: false, baseline: 2.0, in: ctx)
             return true
@@ -67,8 +70,9 @@ enum MenuSpeed {
         }
         let line = CTLineCreateWithAttributedString(label)
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-        ctx.translateBy(x: 7, y: baseline)
-        ctx.scaleBy(x: min(1, 32 / max(1, width)), y: 1)
+        let fittedWidth = min(width, 32)
+        ctx.translateBy(x: 39 - fittedWidth, y: baseline)
+        ctx.scaleBy(x: fittedWidth / max(1, width), y: 1)
         ctx.textMatrix = .identity
         ctx.textPosition = .zero
         CTLineDraw(line, ctx)
