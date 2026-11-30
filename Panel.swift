@@ -72,8 +72,8 @@ private struct PanelPalette {
         isDark ? Color(red: 28 / 255, green: 29 / 255, blue: 32 / 255) : .white
     }
     var glassWash: LinearGradient {
-        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.76),
-                                surface.opacity(isDark ? 0.56 : 0.60)],
+        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.86),
+                                surface.opacity(isDark ? 0.56 : 0.74)],
                        startPoint: .top, endPoint: .bottom)
     }
     var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }

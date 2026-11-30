@@ -61,7 +61,6 @@ jobs:
           }
           window.contentView = Backdrop(frame: screen.frame)
           window.orderFrontRegardless()
-          FileHandle.standardOutput.synchronizeFile()
           app.run()
           SWIFT
           xcrun swiftc "$RUNNER_TEMP/backdrop.swift" -o "$RUNNER_TEMP/backdrop"
@@ -76,6 +75,7 @@ jobs:
             osascript -e "with timeout of 12 seconds" -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark" -e "end timeout"
             open build/LightMonitor.app
             sleep 5
+            kill -0 "$backdrop_pid"
             rect=$("$RUNNER_TEMP/panel-frame")
             IFS=, read -r x y w h <<< "$rect"
             # Include side margins to show the window's actual desktop backdrop.
