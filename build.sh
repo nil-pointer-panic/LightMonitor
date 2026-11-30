@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd -- "${0:A:h}"
-destination=${1:-"$PWD/build/轻监控.app"}
+destination=${1:-"$PWD/build/LightMonitor.app"}
 mode=${2:-native}
 case "$mode" in
     native) archs=("$(uname -m)") ;;

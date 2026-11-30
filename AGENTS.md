@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件适用于 LightMonitor（轻监控）仓库的所有开发、维护及发布任务。
+本文件适用于 LightMonitor仓库的所有开发、维护及发布任务。
 
 ## 项目约定
 
@@ -45,12 +45,12 @@
 ```sh
 # 本机架构
 ./build.sh
-open "build/轻监控.app"
+open "build/LightMonitor.app"
 
 # 通用版
-./build.sh "build/轻监控.app" universal
-xcrun lipo "build/轻监控.app/Contents/MacOS/LightMonitor" -verify_arch arm64 x86_64
-codesign --verify --strict "build/轻监控.app"
+./build.sh "build/LightMonitor.app" universal
+xcrun lipo "build/LightMonitor.app/Contents/MacOS/LightMonitor" -verify_arch arm64 x86_64
+codesign --verify --strict "build/LightMonitor.app"
 ```
 
 GitHub Actions 配置位于 `.github/workflows/release.yml`：PR 和手动触发仅构建测试产物，推送版本 Tag 才发布正式 Release。发布权限应仅授予发布任务，不在仓库中提交 Token、证书或其他密钥。

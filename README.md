@@ -1,15 +1,16 @@
-# 轻监控
+# LightMonitor
 
-**[下载轻监控最新版（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)**
+**[下载LightMonitor最新版（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)**
 
 适用于运行 macOS 14 或更高版本的 Apple 芯片和 Intel Mac。
 
-1. 双击下载的 ZIP 文件解压，将「轻监控.app」拖入「应用程序」文件夹。
-2. 从「应用程序」打开「轻监控」，点击菜单栏上的 CPU 或网速读数即可展开面板。
+1. 双击下载的 ZIP 文件解压，将「LightMonitor.app」拖入「应用程序」文件夹。
+   从旧版升级时，先退出「轻监控」，再将旧的 `轻监控.app` 移出「应用程序」，避免同时保留两份。
+2. 从「应用程序」打开「LightMonitor」，点击菜单栏上的 CPU 或网速读数即可展开面板。
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-轻监控是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 系统的浅色、深色及自动切换设置。
+LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 系统的浅色、深色及自动切换设置。
 
 ## 界面预览
 
@@ -33,7 +34,7 @@
 
 ```sh
 ./build.sh
-open "build/轻监控.app"
+open "build/LightMonitor.app"
 ```
 
 构建脚本默认编译本机架构并签名。启动后，从菜单栏打开面板，右下角的电源按钮可退出应用。
@@ -41,7 +42,7 @@ open "build/轻监控.app"
 如需本地构建同时支持 Apple 芯片和 Intel Mac 的通用版：
 
 ```sh
-./build.sh "build/轻监控.app" universal
+./build.sh "build/LightMonitor.app" universal
 ```
 
 ## 自动构建与发布
@@ -87,6 +88,6 @@ git commit -m "chore: configure trusted update public key"
 
 ## 卸载残留
 
-开启「卸载嗅探」后，将应用从 `/Applications` 或 `~/Applications` 移到废纸篓，轻监控会在短暂等待后复查安装状态，再按应用标识查找当前用户资源库中的缓存、偏好设置等残留。
+开启「卸载嗅探」后，将应用从 `/Applications` 或 `~/Applications` 移到废纸篓，LightMonitor会在短暂等待后复查安装状态，再按应用标识查找当前用户资源库中的缓存、偏好设置等残留。
 
 发现匹配项时，菜单栏面板会列出文件路径。可以逐项勾选，也可以点击「全选」。选择「保留」会忽略所选项目并保留原文件。选择「删除」会把所选项目移到废纸篓。未勾选的项目继续留在待确认列表中。

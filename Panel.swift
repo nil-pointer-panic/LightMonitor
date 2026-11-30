@@ -234,7 +234,7 @@ struct MonitorPanel: View {
                 Button(updater.checking ? "检查中…" : "检查更新") { updater.check() }
                     .disabled(updater.checking || updater.installing)
                 Spacer()
-                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.disabled(updater.installing).help("退出轻监控").accessibilityLabel("退出轻监控")
+                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.disabled(updater.installing).help("退出LightMonitor").accessibilityLabel("退出LightMonitor")
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
              .frame(height: 34).background(palette.footer)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -71,7 +71,7 @@ enum UpdateInstaller {
             throw UpdateInstallError.archive
         }
 
-        let candidate = unpacked.appendingPathComponent("轻监控.app", isDirectory: true)
+        let candidate = unpacked.appendingPathComponent("LightMonitor.app", isDirectory: true)
         let plist = candidate.appendingPathComponent("Contents/Info.plist")
         guard (try? candidate.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
               (try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
@@ -145,11 +145,11 @@ enum UpdateInstaller {
     target="$2"
     stage="$3"
     inode="$4"
-    candidate="$stage/unpacked/轻监控.app"
+    candidate="$stage/unpacked/LightMonitor.app"
     backup="$stage/previous.app"
     alert() {
         /usr/bin/osascript -e 'on run argv' \
-            -e 'display alert "轻监控更新" message (item 1 of argv)' \
+            -e 'display alert "LightMonitor更新" message (item 1 of argv)' \
             -e 'end run' "$1" >/dev/null 2>&1 || true
     }
     cleanup() { /bin/rm -rf "$stage"; }
