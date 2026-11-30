@@ -66,11 +66,11 @@ final class StatusPanel: NSPanel {
         backdrop.blendingMode = .behindWindow
         backdrop.state = .active
         backdrop.setAccessibilityElement(false)
-        container.view.addSubview(backdrop)
+        if !supportsLiquidGlassPanel { container.view.addSubview(backdrop) }
         container.addChild(host)
         host.view.frame = container.view.bounds
         host.view.autoresizingMask = [.width, .height]
-        container.view.addSubview(host.view, positioned: .above, relativeTo: backdrop)
+        container.view.addSubview(host.view)
         contentViewController = container
         appearance = nil // Follow the application's effective system appearance.
         isOpaque = false

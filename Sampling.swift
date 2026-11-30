@@ -38,14 +38,20 @@ struct Hardware {
         } else {
             keys = "TC0D TC0E TC0F TC0P"
         }
-        let readings = keys.split(separator: " ").map { sensor_value(String($0)) }.filter { (1...125).contains($0) }
+        let hidTemperature = chip.hasPrefix("Apple M1") ? m1_cpu_temperature() : .nan
+        let temperature: Double?
+        if (1...125).contains(hidTemperature) {
+            temperature = hidTemperature
+        } else {
+            let readings = keys.split(separator: " ").map { sensor_value(String($0)) }.filter { (1...125).contains($0) }
+            temperature = readings.isEmpty ? nil : readings.reduce(0, +) / Double(readings.count)
+        }
         let count = sensor_value("FNum")
         let fans: [Double?]? = (0...10).contains(count) ? (0..<Int(count)).map {
             let rpm = sensor_value("F\($0)Ac")
             return (0...20000).contains(rpm) ? rpm : nil
         } : nil
-        return Hardware(temperature: readings.isEmpty ? nil : readings.reduce(0,+) / Double(readings.count),
-                        fans: fans, chip: chip)
+        return Hardware(temperature: temperature, fans: fans, chip: chip)
     }
 }
 

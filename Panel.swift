@@ -170,6 +170,13 @@ struct AnchoredPanelShape: Shape {
     }
 }
 
+var supportsLiquidGlassPanel: Bool {
+#if LIGHTMONITOR_LIQUID_GLASS
+    if #available(macOS 26.0, *) { return true }
+#endif
+    return false
+}
+
 struct AnchoredPanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -178,17 +185,33 @@ struct AnchoredPanelContent: View {
 
     var body: some View {
         let shape = AnchoredPanelShape(tipX: state.tipX)
-        MonitorPanel(state: state)
+        let content = MonitorPanel(state: state)
             .padding(.top, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if reduceTransparency {
-                    shape.fill(palette.surface)
-                } else {
-                    shape.fill(palette.surface.opacity(palette.isDark ? 0.30 : 0.56))
-                }
-            }
             .clipShape(shape)
+
+        if reduceTransparency {
+            content.background { shape.fill(palette.surface) }
+        } else {
+            glassPanel(content, shape: shape)
+        }
+    }
+
+    @ViewBuilder
+    private func glassPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
+#if LIGHTMONITOR_LIQUID_GLASS
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            frostedPanel(content, shape: shape)
+        }
+#else
+        frostedPanel(content, shape: shape)
+#endif
+    }
+
+    private func frostedPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
+        content.background { shape.fill(palette.surface.opacity(palette.isDark ? 0.20 : 0.18)) }
     }
 }
 
