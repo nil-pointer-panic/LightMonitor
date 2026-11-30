@@ -97,7 +97,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show() {
         guard !panel.isVisible, let button = bar.button, button.window?.screen != nil else { return }
         let requested = state.detailDemand
-        state.cpuRankingRefreshing = requested == .cpu
         queue.async {
             self.resetDetailSampling(to: requested)
             self.detailsOpen = true
@@ -126,7 +125,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard panel.isVisible else { return }
         let requested = state.detailDemand
         state.memoryApps = []
-        state.cpuRankingRefreshing = requested == .cpu
         queue.async {
             guard self.detailsOpen, self.demand != requested else { return }
             self.resetDetailSampling(to: requested)
@@ -178,7 +176,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.async {
             guard self.panel.isVisible, self.state.detailDemand == .cpu else { return }
             self.state.cpuApps = apps
-            self.state.cpuRankingRefreshing = false
         }
     }
 
