@@ -282,17 +282,7 @@ struct MonitorPanel: View {
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
             if !updater.message.isEmpty {
-                HStack {
-                    Text(updater.message).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    if updater.installing {
-                        ProgressView().controlSize(.small)
-                    } else if updater.canInstall {
-                        Button("安装更新") { updater.install() }.foregroundStyle(palette.upload)
-                    } else if let url = updater.downloadURL {
-                        Link("前往下载", destination: url).foregroundStyle(palette.upload)
-                    }
-                }.font(.caption).padding(.horizontal, 16).padding(.vertical, 8)
+                updateNotice
                 Rectangle().fill(palette.rule).frame(height: 1)
             }
             HStack {
@@ -312,6 +302,33 @@ struct MonitorPanel: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .scrollIndicators(.never)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
+    }
+
+    private var updateNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(updater.message).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if updater.installing {
+                    ProgressView().controlSize(.small)
+                } else if !updater.canInstall, let url = updater.downloadURL {
+                    Link("前往下载", destination: url).foregroundStyle(palette.upload)
+                }
+            }
+            .font(.caption)
+
+            if updater.canInstall && !updater.installing {
+                Button { updater.install() } label: {
+                    Label("安装更新", systemImage: "arrow.down.circle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 25)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     private func sectionTitle(_ title: String) -> some View {
