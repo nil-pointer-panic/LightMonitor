@@ -71,9 +71,10 @@ private struct PanelPalette {
     var surface: Color {
         isDark ? Color(red: 0.142, green: 0.148, blue: 0.191) : .white
     }
-    var rule: Color { foreground.opacity(isDark ? 0.10 : 0.13) }
-    var footer: Color { foreground.opacity(0.055) }
-    var tile: Color { foreground.opacity(isDark ? 0.025 : 0.035) }
+    var rule: Color { foreground.opacity(0.10) }
+    var footer: Color { foreground.opacity(isDark ? 0.055 : 0.024) }
+    var tile: Color { foreground.opacity(isDark ? 0.025 : 0.014) }
+    var frostedTint: Color { surface.opacity(isDark ? 0.20 : 0.64) }
     var quiet: Color {
         isDark ? Color(red: 0.64, green: 0.65, blue: 0.70) : Color(red: 0.33, green: 0.35, blue: 0.42)
     }
@@ -202,8 +203,9 @@ struct AnchoredPanelContent: View {
     private func glassPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
 #if LIGHTMONITOR_LIQUID_GLASS
         if #available(macOS 26.0, *) {
+            let material: Glass = palette.isDark ? .regular : .regular.tint(.white.opacity(0.60))
             content.background {
-                Color.clear.glassEffect(.regular, in: shape)
+                Color.clear.glassEffect(material, in: shape)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -216,7 +218,7 @@ struct AnchoredPanelContent: View {
     }
 
     private func frostedPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
-        content.background { shape.fill(palette.surface.opacity(palette.isDark ? 0.20 : 0.18)) }
+        content.background { shape.fill(palette.frostedTint) }
     }
 }
 
@@ -279,18 +281,8 @@ struct MonitorPanel: View {
                 Rectangle().fill(palette.rule).frame(height: 1)
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
-            if !updater.message.isEmpty {
-                HStack {
-                    Text(updater.message).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    if updater.installing {
-                        ProgressView().controlSize(.small)
-                    } else if updater.canInstall {
-                        Button("安装更新") { updater.install() }.foregroundStyle(palette.upload)
-                    } else if let url = updater.downloadURL {
-                        Link("前往下载", destination: url).foregroundStyle(palette.upload)
-                    }
-                }.font(.caption).padding(.horizontal, 16).padding(.vertical, 8)
+            if updater.noticeTag != nil || !updater.message.isEmpty {
+                updateNotice
                 Rectangle().fill(palette.rule).frame(height: 1)
             }
             HStack {
@@ -310,6 +302,56 @@ struct MonitorPanel: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .scrollIndicators(.never)
          .foregroundStyle(palette.foreground).buttonStyle(.plain)
+    }
+
+    private var updateNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let tag = updater.noticeTag {
+                HStack {
+                    Text("发现新版本 " + tag)
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    if !updater.installing {
+                        Button { updater.dismissNotice() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.quiet)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭此版本的更新提示")
+                        .help("关闭此版本的更新提示")
+                    }
+                }
+            }
+            if !updater.message.isEmpty || updater.installing || (!updater.canInstall && updater.downloadURL != nil) {
+                HStack(spacing: 8) {
+                    if !updater.message.isEmpty {
+                        Text(updater.message).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    if updater.installing {
+                        ProgressView().controlSize(.small)
+                    } else if !updater.canInstall, let url = updater.downloadURL {
+                        Link("前往下载", destination: url).foregroundStyle(palette.upload)
+                    }
+                }
+                .font(.caption)
+            }
+            if updater.canInstall && !updater.installing {
+                Button { updater.install() } label: {
+                    Label("安装更新", systemImage: "arrow.down.circle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 25)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(updater.checking)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     private func sectionTitle(_ title: String) -> some View {

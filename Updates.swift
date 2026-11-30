@@ -20,16 +20,22 @@ struct ReleaseVersion: Comparable {
     }
 }
 
-struct GitHubReleaseAsset: Decodable {
+struct GitHubReleaseAsset: Codable {
     let name: String
     let size: Int
 }
 
-struct GitHubRelease: Decodable {
+struct GitHubRelease: Codable {
     let tag_name: String
     let draft: Bool
     let prerelease: Bool
     let assets: [GitHubReleaseAsset]
+
+    var officialVersion: ReleaseVersion? {
+        guard !draft, !prerelease,
+              tag_name.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else { return nil }
+        return ReleaseVersion(tag_name)
+    }
 }
 
 private struct AvailableUpdate {
@@ -46,18 +52,76 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var installing = false
     @Published private(set) var canInstall = false
     @Published private(set) var message = ""
+    @Published private(set) var noticeTag: String?
     @Published private(set) var downloadURL: URL?
     private var available: AvailableUpdate?
-    private var dismissal: Task<Void, Never>?
+    private var statusTimer: Task<Void, Never>?
+    private let defaults: UserDefaults
+    private static let cachedNoticeKey = "cachedUpdateNotice"
+    private static let dismissedTagKey = "dismissedUpdateNoticeTag"
 
-    func check() {
-        guard !checking, !installing else { return }
-        dismissal?.cancel()
-        checking = true
-        message = ""
+    private var installedVersionText: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.cachedNoticeKey),
+           let release = try? JSONDecoder().decode(GitHubRelease.self, from: data),
+           let candidate = release.officialVersion,
+           let current = installedVersionText.flatMap(ReleaseVersion.init),
+           candidate > current, shouldShowNotice(for: candidate) {
+            showNotice(for: release)
+        } else {
+            defaults.removeObject(forKey: Self.cachedNoticeKey)
+        }
+    }
+
+    private func shouldShowNotice(for version: ReleaseVersion) -> Bool {
+        guard let dismissed = defaults.string(forKey: Self.dismissedTagKey).flatMap(ReleaseVersion.init) else { return true }
+        return version > dismissed
+    }
+
+    private func showNotice(for release: GitHubRelease) {
+        noticeTag = release.tag_name
+        downloadURL = URL(string: "https://github.com/nil-pointer-panic/LightMonitor/releases/tag/" + release.tag_name)
+        available = signedUpdate(release)
+        canInstall = available != nil
+        if let data = try? JSONEncoder().encode(release) {
+            defaults.set(data, forKey: Self.cachedNoticeKey)
+        }
+    }
+
+    private func clearNotice() {
+        noticeTag = nil
         downloadURL = nil
         canInstall = false
         available = nil
+        defaults.removeObject(forKey: Self.cachedNoticeKey)
+    }
+
+    func dismissNotice() {
+        guard !installing, let tag = noticeTag else { return }
+        defaults.set(tag, forKey: Self.dismissedTagKey)
+        clearNotice()
+        statusTimer?.cancel()
+        message = ""
+    }
+
+    private func briefStatus(_ text: String) {
+        message = text
+        statusTimer = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+            catch { return }
+            self?.message = ""
+        }
+    }
+
+    func check() {
+        guard !checking, !installing else { return }
+        statusTimer?.cancel()
+        checking = true
+        message = ""
         Task { [self] in
             defer { checking = false }
             do {
@@ -75,26 +139,21 @@ final class UpdateChecker: ObservableObject {
                     return
                 }
                 let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
-                guard !release.draft, !release.prerelease,
-                      release.tag_name.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
-                      let latest = ReleaseVersion(release.tag_name),
-                      let currentText = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-                      let current = ReleaseVersion(currentText) else {
+                guard let latest = release.officialVersion,
+                      let currentText = installedVersionText, let current = ReleaseVersion(currentText) else {
                     message = "版本信息无法识别，请稍后重试"
                     return
                 }
                 if latest > current {
-                    message = "发现新版本 " + release.tag_name
-                    downloadURL = URL(string: "https://github.com/nil-pointer-panic/LightMonitor/releases/tag/" + release.tag_name)
-                    available = signedUpdate(release)
-                    canInstall = available != nil
-                } else {
-                    message = "当前已是最新版本（" + currentText + "）"
-                    dismissal = Task { [weak self] in
-                        do { try await Task.sleep(nanoseconds: 5_000_000_000) }
-                        catch { return }
-                        self?.message = ""
+                    if shouldShowNotice(for: latest) {
+                        showNotice(for: release)
+                    } else {
+                        clearNotice()
+                        briefStatus("发现新版 " + release.tag_name + "，已关闭提示")
                     }
+                } else {
+                    clearNotice()
+                    briefStatus("当前已是最新版本（" + currentText + "）")
                 }
             } catch {
                 message = "检查失败，请检查网络后重试"

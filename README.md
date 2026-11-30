@@ -10,7 +10,7 @@
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 的浅色、深色设置。macOS 26 及以上使用原生 Liquid Glass，macOS 14/15 使用磨砂材质。开启系统「降低透明度」时改用实色背景。面板支持滚轮与触控板滚动，但不显示滚动条；重新展开时从顶部开始。
+LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 的浅色、深色设置。浅色面板以白色为主。macOS 26 及以上使用原生 Liquid Glass，保留透光与折射；macOS 14/15 使用磨砂材质。开启系统「降低透明度」时改用实色背景。面板支持滚轮与触控板滚动，但不显示滚动条；重新展开时从顶部开始。
 
 ## 界面预览
 
@@ -26,7 +26,7 @@ LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、�
 
 ## 检查更新
 
-点击面板底部的「检查更新」可查询 GitHub 最新正式版本。自 1.0.3 起，发现具有有效更新签名的新版时，可点击「安装更新」，下载并验证更新包后自动退出、替换并重启应用。旧版在新版确认启动前保留；替换或打开应用失败时尝试恢复旧版。启动未确认时保留备份，供手动恢复。
+点击面板底部的「检查更新」可查询 GitHub 最新正式版本。自 1.0.3 起，发现具有有效更新签名的新版时，可点击单独一行的「安装更新」按钮，下载并验证更新包后自动退出、替换并重启应用。已发现的新版会持续提示，重开面板或重启应用仍会显示。点「×」关闭该版本的提醒，发现更高版本时再提示。旧版在新版确认启动前保留；替换或打开应用失败时尝试恢复旧版。启动未确认时保留备份，供手动恢复。
 
 应用须位于 `/Applications` 或 `~/Applications` 且当前用户具有写入权限。旧版、未配置更新公钥的本地构建、不含签名的版本或权限不足时，仍提供「前往下载」入口。签名验证失败时拒绝安装，不移除系统安全隔离属性，也不申请管理员权限。1.0.2 及更早的版本需先手动升级。
 
@@ -51,13 +51,13 @@ open "build/LightMonitor.app"
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。正式 Release 由版本 Tag 或符合下文规则的主干发布提交触发。
 
-发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.13）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.13` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
+发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.14）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.14` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.13
-git push origin v1.0.13
+git tag v1.0.14
+git push origin v1.0.14
 ```
 
 工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
