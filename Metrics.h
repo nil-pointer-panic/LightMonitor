@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 double sensor_value(const char *key);
+double m1_cpu_temperature(void);
 typedef void (*NetVisitor)(const char *, uint64_t, uint64_t, void *);
 int network_counters(NetVisitor visitor, void *context);
 typedef struct {

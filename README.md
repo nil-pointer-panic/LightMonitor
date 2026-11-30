@@ -10,9 +10,11 @@
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 的浅色、深色设置，并使用轻微磨砂。开启系统「降低透明度」时改用实色背景。
+LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 的浅色、深色设置。macOS 26 及以上使用原生 Liquid Glass，macOS 14/15 使用磨砂材质。开启系统「降低透明度」时改用实色背景。
 
 ## 界面预览
+
+截图为旧版磨砂面板示意，实际材质取决于系统版本与透明度设置。
 
 **菜单栏**
 
@@ -30,7 +32,7 @@ LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、�
 
 ## 构建与运行
 
-需要 macOS 14 或更高版本，以及包含 Swift、Clang 和 macOS SDK 的 Xcode 或 Xcode Command Line Tools。在仓库根目录运行以下命令。
+需要 macOS 14 或更高版本，以及包含 Swift、Clang 和 macOS SDK 的 Xcode 或 Xcode Command Line Tools。使用 macOS 26 SDK 构建会启用 Liquid Glass，旧 SDK 构建则使用磨砂材质。在仓库根目录运行以下命令。
 
 ```sh
 ./build.sh
@@ -47,15 +49,15 @@ open "build/LightMonitor.app"
 
 ## 自动构建与发布
 
-[GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。只有推送版本 Tag 才会创建正式 Release。
+[GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。正式 Release 由版本 Tag 或符合下文规则的主干发布提交触发。
 
-发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.11）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.11` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
+发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.12）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.12` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.11
-git push origin v1.0.11
+git tag v1.0.12
+git push origin v1.0.12
 ```
 
 工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
@@ -80,7 +82,7 @@ git commit -m "chore: configure trusted update public key"
 | 指标 | 显示内容 | 更新方式 |
 | --- | --- | --- |
 | CPU 与内存压力 | 整机 CPU 使用率，以及表示系统内存压力的彩色圆点 | 面板收起时每 5 秒，展开时每 2 秒 |
-| 温度与风扇 | CPU 温度和风扇转速，可用读数取决于机型和传感器 | 展开系统监控面板时读取 |
+| 温度与风扇 | CPU 温度和风扇转速，可用读数取决于机型和传感器；M1 系列优先读取 CPU 核心传感器，无法读取时回退到 SMC | 展开系统监控面板时读取 |
 | 网络 | Wi-Fi 和以太网接口的总上传、下载速度 | 每 2 秒采样一次 |
 | 磁盘容量 | 当前用户主目录所在卷的总容量、可用空间与占用比例 | 默认每 24 小时，可选 1 小时、12 小时、24 小时或仅手动刷新 |
 

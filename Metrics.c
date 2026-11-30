@@ -1,5 +1,7 @@
 #include "Metrics.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <math.h>
@@ -50,6 +52,77 @@ double sensor_value(const char *name) {
     uint16_t raw = (uint16_t)res.bytes[0] << 8 | res.bytes[1];
     if (size == 2 && type == fourcc("sp78")) return (int16_t)raw / 256.0;
     if (size == 2 && type == fourcc("fpe2")) return raw / 4.0;
+    return NAN;
+}
+
+// Optional read-only IOHID temperature source for M1. Resolve the private
+// entry points once so missing symbols do not prevent the app from launching.
+double m1_cpu_temperature(void) {
+#if defined(__arm64__)
+    typedef CFTypeRef (*CreateClient)(CFAllocatorRef);
+    typedef int (*SetMatching)(CFTypeRef, CFDictionaryRef);
+    typedef CFArrayRef (*CopyServices)(CFTypeRef);
+    typedef CFTypeRef (*CopyProperty)(CFTypeRef, CFStringRef);
+    typedef CFTypeRef (*CopyEvent)(CFTypeRef, int64_t, int32_t, int64_t);
+    typedef double (*EventFloat)(CFTypeRef, int32_t);
+    static int resolved;
+    static CFTypeRef client;
+    static CopyServices services_for;
+    static CopyProperty property;
+    static CopyEvent event_for;
+    static EventFloat event_float;
+
+    // Hardware.read is called on the existing serial sampling queue.
+    if (!resolved) {
+        resolved = 1;
+        CreateClient create = (CreateClient)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreate");
+        SetMatching match = (SetMatching)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetMatching");
+        services_for = (CopyServices)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCopyServices");
+        property = (CopyProperty)dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyProperty");
+        event_for = (CopyEvent)dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyEvent");
+        event_float = (EventFloat)dlsym(RTLD_DEFAULT, "IOHIDEventGetFloatValue");
+        if (!create || !match || !services_for || !property || !event_for || !event_float) return NAN;
+        int page = 0xff00, usage = 5;  // Apple vendor / temperature sensor.
+        CFNumberRef page_number = CFNumberCreate(NULL, kCFNumberIntType, &page);
+        CFNumberRef usage_number = CFNumberCreate(NULL, kCFNumberIntType, &usage);
+        if (page_number && usage_number) {
+            const void *keys[] = {CFSTR("PrimaryUsagePage"), CFSTR("PrimaryUsage")};
+            const void *values[] = {page_number, usage_number};
+            CFDictionaryRef filter = CFDictionaryCreate(NULL, keys, values, 2,
+                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            if (filter) {
+                client = create(NULL);
+                if (client) match(client, filter);
+                CFRelease(filter);
+            }
+        }
+        if (page_number) CFRelease(page_number);
+        if (usage_number) CFRelease(usage_number);
+    }
+    if (!client) return NAN;
+    CFArrayRef services = services_for(client);
+    if (!services) return NAN;
+    double sum = 0;
+    CFIndex valid = 0;
+    enum { temperature_event = 15, temperature_field = temperature_event << 16 };
+    for (CFIndex i = 0, count = CFArrayGetCount(services); i < count; ++i) {
+        CFTypeRef service = CFArrayGetValueAtIndex(services, i);
+        CFTypeRef product = property(service, CFSTR("Product"));
+        if (!product) continue;
+        int cpu_sensor = CFGetTypeID(product) == CFStringGetTypeID() &&
+            (CFStringHasPrefix((CFStringRef)product, CFSTR("pACC MTR Temp Sensor")) ||
+             CFStringHasPrefix((CFStringRef)product, CFSTR("eACC MTR Temp Sensor")));
+        CFRelease(product);
+        if (!cpu_sensor) continue;
+        CFTypeRef event = event_for(service, temperature_event, 0, 0);
+        if (!event) continue;
+        double value = event_float(event, temperature_field);
+        CFRelease(event);
+        if (value >= 1 && value <= 125) { sum += value; ++valid; }
+    }
+    CFRelease(services);
+    if (valid) return sum / (double)valid;
+#endif
     return NAN;
 }
 
