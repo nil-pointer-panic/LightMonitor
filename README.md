@@ -1,15 +1,15 @@
 # 轻监控
 
-**[下载轻监控 1.0.1（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/download/v1.0.1/LightMonitor-1.0.1-macOS-universal.zip)**
+**[下载轻监控最新版（macOS 通用版 ZIP）](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)**
 
 适用于运行 macOS 14 或更高版本的 Apple 芯片和 Intel Mac。
 
 1. 双击下载的 ZIP 文件解压，将「轻监控.app」拖入「应用程序」文件夹。
 2. 从「应用程序」打开「轻监控」，点击菜单栏上的 CPU 或网速读数即可展开面板。
 
-首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/tag/v1.0.1)。
+首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-轻监控是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。
+轻监控是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 系统的浅色、深色及自动切换设置。
 
 ## 界面预览
 
@@ -34,7 +34,28 @@
 open "build/轻监控.app"
 ```
 
-构建脚本会为本机架构编译并签名。启动后，从菜单栏打开面板，右下角的电源按钮可退出应用。
+构建脚本默认编译本机架构并签名。启动后，从菜单栏打开面板，右下角的电源按钮可退出应用。
+
+如需本地构建同时支持 Apple 芯片和 Intel Mac 的通用版：
+
+```sh
+./build.sh "build/轻监控.app" universal
+```
+
+## 自动构建与发布
+
+[GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。只有推送版本 Tag 才会创建正式 Release。
+
+发布前更新并提交 `Info.plist` 中的 `CFBundleShortVersionString`（例如 1.0.2）和递增的 `CFBundleVersion`，合并到 main 后推送对应 Tag：
+
+```sh
+git switch main
+git pull --ff-only origin main
+git tag v1.0.2
+git push origin v1.0.2
+```
+
+工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，最后上传到 GitHub Release。无需额外配置个人访问令牌；发布任务使用 GitHub 提供的临时令牌。应用尚未经过 Apple 公证。
 
 ## 监控指标
 
