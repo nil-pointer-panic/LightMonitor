@@ -51,13 +51,13 @@ open "build/LightMonitor.app"
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。正式 Release 由版本 Tag 或符合下文规则的主干发布提交触发。
 
-发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.13）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.13` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
+发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.14）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.14` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.13
-git push origin v1.0.13
+git tag v1.0.14
+git push origin v1.0.14
 ```
 
 工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
