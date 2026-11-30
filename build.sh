@@ -31,6 +31,7 @@ fi
 
 cp Info.plist "$destination/Contents/Info.plist"
 mkdir -p "$destination/Contents/Resources"
+cp Resources/AppIcon.icns "$destination/Contents/Resources/AppIcon.icns"
 if [[ -f UpdatePublicKey.txt ]]; then
     cp UpdatePublicKey.txt "$destination/Contents/Resources/UpdatePublicKey.txt"
 else
