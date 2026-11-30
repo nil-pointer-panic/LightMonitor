@@ -143,7 +143,7 @@ private struct TrafficPlot: View {
     }
 }
 
-private struct AnchoredPanelShape: Shape {
+struct AnchoredPanelShape: Shape {
     let tipX: CGFloat
 
     func path(in rect: CGRect) -> Path {
@@ -185,8 +185,7 @@ struct AnchoredPanelContent: View {
                 if reduceTransparency {
                     shape.fill(palette.surface)
                 } else {
-                    shape.fill(.regularMaterial)
-                        .overlay { shape.fill(palette.surface.opacity(0.76)) }
+                    shape.fill(palette.surface.opacity(palette.isDark ? 0.30 : 0.36))
                 }
             }
             .clipShape(shape)
@@ -461,10 +460,7 @@ struct MonitorPanel: View {
     private func metricTableHeader(_ primary: String, _ secondary: String) -> some View {
         HStack(spacing: 6) {
             Text("应用").frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 3) {
-                Text(primary)
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
-            }.frame(width: 70, alignment: .trailing)
+            Text(primary).frame(width: 70, alignment: .trailing)
             Text(secondary).frame(width: 54, alignment: .trailing)
         }
         .font(.caption).foregroundStyle(palette.quiet)

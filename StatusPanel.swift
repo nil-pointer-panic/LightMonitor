@@ -14,6 +14,33 @@ struct PanelPlacement {
     }
 }
 
+private final class PanelBackdrop: NSVisualEffectView {
+    var tipX: CGFloat = 170 {
+        didSet { if oldValue != tipX { needsLayout = true } }
+    }
+    private var maskSize = CGSize.zero
+    private var maskTip: CGFloat?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        let size = bounds.size
+        guard size.width > 0, size.height > 0,
+              maskSize != size || maskTip != tipX else { return }
+        let shape = AnchoredPanelShape(tipX: tipX)
+        maskSize = size
+        maskTip = tipX
+        maskImage = NSImage(size: size, flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(shape.path(in: rect).cgPath)
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fillPath()
+            return true
+        }
+    }
+}
+
 final class StatusPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
@@ -21,6 +48,7 @@ final class StatusPanel: NSPanel {
     private static let preferredSize = NSSize(width: 340, height: 560)
     private weak var anchorButton: NSStatusBarButton?
     private let state: PanelState
+    private let backdrop = PanelBackdrop()
     private var localMonitor: Any?
     private var globalMonitor: Any?
 
@@ -30,7 +58,20 @@ final class StatusPanel: NSPanel {
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let host = NSHostingController(rootView: AnchoredPanelContent(state: state))
         host.sizingOptions = []
-        contentViewController = host
+        let container = NSViewController()
+        container.view = NSView(frame: NSRect(origin: .zero, size: Self.preferredSize))
+        backdrop.frame = container.view.bounds
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.material = .popover
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.setAccessibilityElement(false)
+        container.view.addSubview(backdrop)
+        container.addChild(host)
+        host.view.frame = container.view.bounds
+        host.view.autoresizingMask = [.width, .height]
+        container.view.addSubview(host.view, positioned: .above, relativeTo: backdrop)
+        contentViewController = container
         appearance = nil // Follow the application's effective system appearance.
         isOpaque = false
         backgroundColor = .clear
@@ -71,7 +112,10 @@ final class StatusPanel: NSPanel {
         var size = Self.preferredSize
         size.height = min(size.height, max(1, anchor.minY - screen.visibleFrame.minY - 4))
         let placement = PanelPlacement(anchor: anchor, screen: screen.visibleFrame, size: size)
-        if state.tipX != placement.tipX { state.tipX = placement.tipX }
+        if state.tipX != placement.tipX {
+            state.tipX = placement.tipX
+            backdrop.tipX = placement.tipX
+        }
         if frame != placement.frame { setFrame(placement.frame, display: true) }
         invalidateShadow()
     }
