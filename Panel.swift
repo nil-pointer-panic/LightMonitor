@@ -123,6 +123,7 @@ struct AnchoredPanelContent: View {
 }
 
 struct MonitorPanel: View {
+    @StateObject private var updater = UpdateChecker()
     @AppStorage("memoryRankingAsPercent") private var memoryAsPercent = false
     private let physicalMemory = ProcessInfo.processInfo.physicalMemory
     private func memoryValue(_ bytes: UInt64) -> String {
@@ -169,6 +170,16 @@ struct MonitorPanel: View {
                 Rectangle().fill(rule).frame(height: 1)
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
+            if !updater.message.isEmpty {
+                HStack {
+                    Text(updater.message).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if let url = updater.downloadURL {
+                        Link("前往下载", destination: url).foregroundStyle(upload)
+                    }
+                }.font(.caption).padding(.horizontal, 16).padding(.vertical, 8)
+                Rectangle().fill(rule).frame(height: 1)
+            }
             HStack {
                 Image(systemName: "cpu").foregroundStyle(quiet)
                 Text(state.hardware?.chip ?? "CPU").foregroundStyle(quiet)
@@ -176,6 +187,9 @@ struct MonitorPanel: View {
                 Button("活动监视器") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
                 }
+                Spacer()
+                Button(updater.checking ? "检查中…" : "检查更新") { updater.check() }
+                    .disabled(updater.checking)
                 Spacer()
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.help("退出轻监控").accessibilityLabel("退出轻监控")
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)

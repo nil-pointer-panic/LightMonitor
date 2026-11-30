@@ -21,6 +21,10 @@
 
 <img src="docs/screenshots/monitor-panel.png" alt="展开面板中的 CPU 温度、风扇转速、磁盘容量、网速曲线和应用占用区域" width="340">
 
+## 检查更新
+
+点击面板底部的「检查更新」可查询 GitHub 最新正式版本。发现新版后，点击「前往下载」打开对应发布页，下载 ZIP 并退出旧版后替换应用。
+
 ## 构建与运行
 
 需要 macOS 14 或更高版本，以及包含 Swift、Clang 和 macOS SDK 的 Xcode 或 Xcode Command Line Tools。在仓库根目录运行以下命令。
