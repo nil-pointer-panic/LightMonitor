@@ -10,19 +10,21 @@
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 的浅色、深色设置。浅色面板主体使用不透明白底，不随桌面变色。macOS 26 及以上在边缘保留原生 Liquid Glass；macOS 14/15 边缘使用磨砂材质。开启系统「降低透明度」时改用实色背景。面板支持滚轮与触控板滚动，但不显示滚动条；重新展开时从顶部开始。
+LightMonitor是一款 macOS 菜单栏工具。菜单栏显示 CPU 使用率、内存压力指示灯和实时上下行速度。点击它可以查看硬件读数、应用占用排行和最近一分钟的网速曲线。面板外观自动跟随 macOS 的浅色、深色设置。浅色使用白色玻璃，深色使用石墨色玻璃。macOS 26 及以上的整个面板使用原生 Liquid Glass，macOS 14/15 使用磨砂背景。开启系统「降低透明度」时，面板切换为纯白或石墨色实底。面板支持滚轮与触控板滚动，但不显示滚动条；重新展开时从顶部开始。
 
 ## 界面预览
 
-截图为旧版磨砂面板示意，实际材质取决于系统版本与透明度设置。
+面板截图来自 GitHub Actions 的 macOS 26 虚拟机。彩色背景用于展示玻璃透色，温度和风扇显示「—」表示该机器未提供读数。
 
 **菜单栏**
 
 ![菜单栏中的 CPU 使用率、内存压力色点和上下行网速](docs/screenshots/menu-bar.png)
 
-**点击展开后**
+**菜单栏展开后的浅色与深色面板**
 
-<img src="docs/screenshots/monitor-panel.png" alt="展开面板中的 CPU 温度、风扇转速、磁盘容量、网速曲线和应用占用区域" width="340">
+| 浅色 | 深色 |
+| --- | --- |
+| <img src="docs/screenshots/monitor-panel.png" alt="白色面板中的系统指标、网速曲线和应用排行" width="340"> | <img src="docs/screenshots/monitor-panel-dark.png" alt="石墨色面板中的系统指标、网速曲线和应用排行" width="340"> |
 
 ## 检查更新
 
@@ -51,13 +53,13 @@ open "build/LightMonitor.app"
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。正式 Release 由版本 Tag 或符合下文规则的主干发布提交触发。
 
-发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.15）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.15` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
+发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.16）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.16` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.15
-git push origin v1.0.15
+git tag v1.0.16
+git push origin v1.0.16
 ```
 
 工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
