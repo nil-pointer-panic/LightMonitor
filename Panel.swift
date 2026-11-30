@@ -61,12 +61,46 @@ final class PanelState: ObservableObject {
     }
 }
 
-private let surface = Color(red: 0.142, green: 0.148, blue: 0.191)
-private let rule = Color.white.opacity(0.10)
-private let quiet = Color(red: 0.64, green: 0.65, blue: 0.70)
-private let amber = Color(red: 1.0, green: 0.69, blue: 0.13)
-private let upload = Color(red: 0.19, green: 0.60, blue: 1.0)
-private let download = Color(red: 0.06, green: 0.84, blue: 0.65)
+// Keep all custom panel colors in one appearance-aware palette.
+private struct PanelPalette {
+    let isDark: Bool
+
+    var foreground: Color { isDark ? .white : Color(red: 0.12, green: 0.13, blue: 0.17) }
+    var surface: Color {
+        isDark ? Color(red: 0.142, green: 0.148, blue: 0.191) : Color(red: 0.965, green: 0.97, blue: 0.985)
+    }
+    var rule: Color { foreground.opacity(isDark ? 0.10 : 0.13) }
+    var footer: Color { foreground.opacity(0.055) }
+    var tile: Color { foreground.opacity(isDark ? 0.025 : 0.035) }
+    var quiet: Color {
+        isDark ? Color(red: 0.64, green: 0.65, blue: 0.70) : Color(red: 0.33, green: 0.35, blue: 0.42)
+    }
+    var amber: Color {
+        isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
+    }
+    var upload: Color {
+        isDark ? Color(red: 0.19, green: 0.60, blue: 1.0) : Color(red: 0.0, green: 0.33, blue: 0.76)
+    }
+    var download: Color {
+        isDark ? Color(red: 0.06, green: 0.84, blue: 0.65) : Color(red: 0.0, green: 0.45, blue: 0.35)
+    }
+    var temperature: Color {
+        isDark ? Color(red: 1.0, green: 0.51, blue: 0.32) : Color(red: 0.72, green: 0.26, blue: 0.12)
+    }
+    var success: Color {
+        isDark ? Color(nsColor: .systemGreen) : Color(red: 0.10, green: 0.47, blue: 0.23)
+    }
+
+    func pressure(_ pressure: Pressure) -> Color {
+        if isDark { return Color(nsColor: pressure.color) }
+        switch pressure {
+        case .normal: return success
+        case .warning: return amber
+        case .critical: return Color(red: 0.75, green: 0.16, blue: 0.19)
+        case .unknown: return quiet
+        }
+    }
+}
 
 private func capacity(_ size: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: size, countStyle: .decimal)
@@ -74,11 +108,12 @@ private func capacity(_ size: Int64) -> String {
 
 private struct TrafficPlot: View {
     let history: [Rate?]
+    let palette: PanelPalette
     var body: some View {
         Canvas { context, size in
             let ceiling = max(1024, history.compactMap { $0 }.map { max($0.up, $0.down) }.max() ?? 0)
             for isUp in [true, false] {
-                let color = isUp ? upload : download
+                let color = isUp ? palette.upload : palette.download
                 var segment: [CGPoint] = []
                 func stroke() {
                     guard let first = segment.first, let last = segment.last else { return }
@@ -108,6 +143,8 @@ private struct TrafficPlot: View {
 }
 
 struct AnchoredPanelContent: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @ObservedObject var state: PanelState
     var body: some View {
         VStack(spacing: 0) {
@@ -116,13 +153,15 @@ struct AnchoredPanelContent: View {
                 path.addLine(to: CGPoint(x: state.tipX, y: 0))
                 path.addLine(to: CGPoint(x: state.tipX + 9, y: 10))
                 path.closeSubpath()
-            }.fill(surface).frame(height: 10).accessibilityHidden(true)
+            }.fill(palette.surface).frame(height: 10).accessibilityHidden(true)
             MonitorPanel(state: state).clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 struct MonitorPanel: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @StateObject private var updater = UpdateChecker()
     @AppStorage("memoryRankingAsPercent") private var memoryAsPercent = false
     private let physicalMemory = ProcessInfo.processInfo.physicalMemory
@@ -153,7 +192,7 @@ struct MonitorPanel: View {
                                 state.ranking = category
                                 scroll.scrollTo("ranking", anchor: .top)
                             }
-                            Rectangle().fill(rule).frame(height: 1)
+                            Rectangle().fill(palette.rule).frame(height: 1)
                             sectionTitle("应用占用").id("ranking")
                             ranking
                         }
@@ -167,7 +206,7 @@ struct MonitorPanel: View {
                         .frame(height: 44)
                         .contentShape(Rectangle())
                 }
-                Rectangle().fill(rule).frame(height: 1)
+                Rectangle().fill(palette.rule).frame(height: 1)
                 residues.frame(maxHeight: .infinity, alignment: .topLeading)
             }
             if !updater.message.isEmpty {
@@ -175,14 +214,14 @@ struct MonitorPanel: View {
                     Text(updater.message).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if let url = updater.downloadURL {
-                        Link("前往下载", destination: url).foregroundStyle(upload)
+                        Link("前往下载", destination: url).foregroundStyle(palette.upload)
                     }
                 }.font(.caption).padding(.horizontal, 16).padding(.vertical, 8)
-                Rectangle().fill(rule).frame(height: 1)
+                Rectangle().fill(palette.rule).frame(height: 1)
             }
             HStack {
-                Image(systemName: "cpu").foregroundStyle(quiet)
-                Text(state.hardware?.chip ?? "CPU").foregroundStyle(quiet)
+                Image(systemName: "cpu").foregroundStyle(palette.quiet)
+                Text(state.hardware?.chip ?? "CPU").foregroundStyle(palette.quiet)
                 Spacer()
                 Button("活动监视器") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
@@ -193,10 +232,9 @@ struct MonitorPanel: View {
                 Spacer()
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.help("退出轻监控").accessibilityLabel("退出轻监控")
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
-             .frame(height: 34).background(Color.white.opacity(0.055))
+             .frame(height: 34).background(palette.footer)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-         .background(surface).foregroundStyle(Color.white).buttonStyle(.plain)
-         .environment(\.colorScheme, .dark)
+         .background(palette.surface).foregroundStyle(palette.foreground).buttonStyle(.plain)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -205,40 +243,40 @@ struct MonitorPanel: View {
             .padding(.horizontal, 16).padding(.top, 14)
     }
 
-    private func metric(_ value: String, _ label: String, color: Color = .white) -> some View {
+    private func metric(_ value: String, _ label: String, color: Color? = nil) -> some View {
         VStack(spacing: 7) {
             Text(value).font(.system(size: 22, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
-                .foregroundStyle(color)
-            Text(label).font(.system(size: 12)).foregroundStyle(quiet)
+                .foregroundStyle(color ?? palette.foreground)
+            Text(label).font(.system(size: 12)).foregroundStyle(palette.quiet)
         }.frame(maxWidth: .infinity)
     }
 
     private func overview(selectRanking: @escaping (Ranking) -> Void) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                metric(temperature, "CPU 温度", color: Color(red: 1, green: 0.51, blue: 0.32))
+                metric(temperature, "CPU 温度", color: palette.temperature)
                 metric(rpm, "风扇转速 · RPM")
                 metric(diskPercent, "磁盘占用")
             }.padding(.vertical, 15)
-            Rectangle().fill(rule).frame(height: 1)
+            Rectangle().fill(palette.rule).frame(height: 1)
             HStack(spacing: 8) {
-                Image(systemName: "internaldrive").frame(width: 17).foregroundStyle(quiet)
+                Image(systemName: "internaldrive").frame(width: 17).foregroundStyle(palette.quiet)
                 if let v = state.volume {
-                    Text("可用 ").foregroundStyle(quiet) + Text(gb(v.free)) + Text(" / 共 ").foregroundStyle(quiet) + Text(gb(v.total))
-                } else { Text("磁盘容量暂不可读").foregroundStyle(quiet) }
+                    Text("可用 ").foregroundStyle(palette.quiet) + Text(gb(v.free)) + Text(" / 共 ").foregroundStyle(palette.quiet) + Text(gb(v.total))
+                } else { Text("磁盘容量暂不可读").foregroundStyle(palette.quiet) }
                 Spacer()
-                Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(upload)
+                Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(palette.upload)
             }.font(.system(size: 12)).padding(.top, 12)
             HStack(spacing: 10) {
-                Image(systemName: "globe").frame(width: 17).foregroundStyle(quiet)
-                network(state.rate?.up, symbol: "arrow.up.to.line", tint: upload, label: "上传")
-                network(state.rate?.down, symbol: "arrow.down.to.line", tint: download, label: "下载")
+                Image(systemName: "globe").frame(width: 17).foregroundStyle(palette.quiet)
+                network(state.rate?.up, symbol: "arrow.up.to.line", tint: palette.upload, label: "上传")
+                network(state.rate?.down, symbol: "arrow.down.to.line", tint: palette.download, label: "下载")
                 Spacer()
-                Text("近 1 分钟").font(.system(size: 10)).foregroundStyle(quiet)
+                Text("近 1 分钟").font(.system(size: 10)).foregroundStyle(palette.quiet)
             }.padding(.top, 9)
-            TrafficPlot(history: state.history).frame(height: 42).padding(.vertical, 7)
+            TrafficPlot(history: state.history, palette: palette).frame(height: 42).padding(.vertical, 7)
             HStack(spacing: 8) {
-                tile("内存压力", symbol: "memorychip", value: state.pressure.name, tint: Color(nsColor: state.pressure.color)) {
+                tile("内存压力", symbol: "memorychip", value: state.pressure.name, tint: palette.pressure(state.pressure)) {
                     selectRanking(.memory)
                 }
                 tile("卸载嗅探", symbol: "trash", value: state.watcherStatus,
@@ -248,9 +286,9 @@ struct MonitorPanel: View {
     }
 
     private var watcherTint: Color {
-        guard state.watcherEnabled else { return quiet }
-        if state.watcherReadFailed || !state.reviews.isEmpty { return amber }
-        return Color(nsColor: .systemGreen)
+        guard state.watcherEnabled else { return palette.quiet }
+        if state.watcherReadFailed || !state.reviews.isEmpty { return palette.amber }
+        return palette.success
     }
 
     private func gb(_ bytes: Int64) -> String { String(format: "%.0f GB", Double(bytes) / 1e9) }
@@ -264,12 +302,12 @@ struct MonitorPanel: View {
     private func tile(_ title: String, symbol: String, value: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 7) {
-                HStack { Image(systemName: symbol).foregroundStyle(quiet); Text(title).fontWeight(.semibold); Spacer() }
-                HStack { Circle().fill(tint).frame(width: 5, height: 5); Text(value); Spacer(); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(quiet) }
+                HStack { Image(systemName: symbol).foregroundStyle(palette.quiet); Text(title).fontWeight(.semibold); Spacer() }
+                HStack { Circle().fill(tint).frame(width: 5, height: 5); Text(value); Spacer(); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.quiet) }
                     .foregroundStyle(tint)
             }.font(.system(size: 12)).padding(9)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.025)))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(rule))
+            .background(RoundedRectangle(cornerRadius: 5).fill(palette.tile))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.rule))
             .contentShape(Rectangle())
         }
     }
@@ -292,11 +330,11 @@ struct MonitorPanel: View {
                         Text("百分比").tag(true)
                     }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                      .help("百分比为应用物理内存足迹占本机物理内存的比例")
-                } else { Text("整机 CPU 占比").foregroundStyle(quiet) }
+                } else { Text("整机 CPU 占比").foregroundStyle(palette.quiet) }
             }.font(.caption)
             if state.ranking == .disk {
                 HStack(spacing: 8) {
-                    Text("容量更新").foregroundStyle(quiet)
+                    Text("容量更新").foregroundStyle(palette.quiet)
                     Picker("容量更新", selection: Binding(get: { state.capacityInterval }, set: { state.changeCapacityInterval?($0) })) {
                         ForEach(CapacityInterval.allCases, id: \.self) { interval in
                             Text(interval.title).tag(interval)
@@ -310,24 +348,24 @@ struct MonitorPanel: View {
                         Text(snapshot.date.formatted(.dateTime.month().day().hour().minute().second()))
                             .help("上次成功更新容量的时间")
                     }
-                    if state.capacityFailed { Text("读取失败").foregroundStyle(amber) }
-                    Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(upload)
-                }.font(.caption2).foregroundStyle(quiet)
+                    if state.capacityFailed { Text("读取失败").foregroundStyle(palette.amber) }
+                    Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(palette.upload)
+                }.font(.caption2).foregroundStyle(palette.quiet)
             }
             LazyVStack(spacing: 0) {
                 if state.ranking == .cpu {
                     ForEach(state.apps) { app in
                         row(app.name, String(format: "%.1f%%", app.cpuPercent ?? 0), path: app.path)
                     }
-                    if state.apps.isEmpty { Text("正在采样 CPU…").foregroundStyle(quiet).padding() }
+                    if state.apps.isEmpty { Text("正在采样 CPU…").foregroundStyle(palette.quiet).padding() }
                 } else if state.ranking == .memory {
                     ForEach(state.apps) { app in row(app.name, memoryValue(app.bytes), path: app.path) }
-                    if state.apps.isEmpty { Text("等待读取应用内存").foregroundStyle(quiet).padding() }
+                    if state.apps.isEmpty { Text("等待读取应用内存").foregroundStyle(palette.quiet).padding() }
                 } else {
                     ForEach(state.packages) { app in
                         row(app.url.deletingPathExtension().lastPathComponent, (app.partial ? "部分 " : "") + (app.bytes.map(capacity) ?? "—"), path: app.url.path)
                     }
-                    if state.packages.isEmpty { Text(state.scanning ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(quiet).padding() }
+                    if state.packages.isEmpty { Text(state.scanning ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(palette.quiet).padding() }
                 }
             }
         }.padding(14)
@@ -335,8 +373,8 @@ struct MonitorPanel: View {
          .onChange(of: state.ranking) { _, r in if r == .disk && !state.scanned { state.scan?() } }
     }
     private func row(_ name: String, _ amount: String, path: String) -> some View {
-        HStack { Text(name).lineLimit(1); Spacer(); Text(amount).monospacedDigit().foregroundStyle(quiet) }
-            .font(.system(size: 12)).padding(.vertical, 7).overlay(alignment: .bottom) { Rectangle().fill(rule).frame(height: 0.5) }.help(path)
+        HStack { Text(name).lineLimit(1); Spacer(); Text(amount).monospacedDigit().foregroundStyle(palette.quiet) }
+            .font(.system(size: 12)).padding(.vertical, 7).overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }.help(path)
     }
 
     @ViewBuilder private var residues: some View {
@@ -355,7 +393,7 @@ struct MonitorPanel: View {
                     })).toggleStyle(.checkbox)
                     Spacer()
                     Text("已选 \(state.selection.count) / \(review.files.count) 项")
-                        .font(.caption).foregroundStyle(quiet)
+                        .font(.caption).foregroundStyle(palette.quiet)
                 }
                 ScrollView {
                     VStack(alignment: .leading) {
@@ -375,7 +413,7 @@ struct MonitorPanel: View {
                         .help("将所选项目移到废纸篓")
                 }.disabled(state.selection.isEmpty)
             } else {
-                Text("暂无待确认的文件").foregroundStyle(quiet)
+                Text("暂无待确认的文件").foregroundStyle(palette.quiet)
             }
             if !state.result.isEmpty { ScrollView { Text(state.result).font(.caption).textSelection(.enabled) }.frame(maxHeight: 65) }
             Spacer(minLength: 0)

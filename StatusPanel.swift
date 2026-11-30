@@ -31,7 +31,7 @@ final class StatusPanel: NSPanel {
         let host = NSHostingController(rootView: AnchoredPanelContent(state: state))
         host.sizingOptions = []
         contentViewController = host
-        appearance = NSAppearance(named: .darkAqua)
+        appearance = nil // Follow the application's effective system appearance.
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
