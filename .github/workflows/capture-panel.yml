@@ -17,6 +17,7 @@ jobs:
           sw_vers
           xcrun --sdk macosx --show-sdk-version
           defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          defaults write -g AppleKeyboardUIMode -int 3
           ./build.sh
           open build/LightMonitor.app
           sleep 2
@@ -86,6 +87,18 @@ jobs:
           for mode in light dark; do
             dark=false
             if [[ "$mode" == dark ]]; then dark=true; fi
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark"
+            open build/LightMonitor.app
+            sleep 3
+            IFS=, read -r x y w h <<< "$("$RUNNER_TEMP/panel-frame")"
+            left=$(( x >= 18 ? x - 18 : 0 ))
+            width=$(( w + x - left ))
+            top=$(( y >= 38 ? y - 38 : 0 ))
+            capture "docs-$mode"
+          done
+          for mode in light dark; do
+            dark=false
+            if [[ "$mode" == dark ]]; then dark=true; fi
             osascript -e "with timeout of 12 seconds" -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark" -e "end timeout"
             open build/LightMonitor.app
             sleep 5
@@ -113,6 +126,10 @@ jobs:
             capture "units-$mode"
             click "$((x+123))" "$((y+346))"
             capture "disk-$mode"
+            click "$((x+275))" "$((y+382))"
+            capture "manual-$mode"
+            click "$((x+220))" "$((y+382))"
+            capture "daily-$mode"
             click "$((x+35))" "$((y+346))"
             sleep 5
           done
