@@ -195,7 +195,19 @@ struct AnchoredPanelContent: View {
         if reduceTransparency {
             content.background { shape.fill(palette.surface) }
         } else {
-            glassPanel(content, shape: shape)
+            glassPanel(content.background {
+                if !palette.isDark {
+                    // A white glass tint still responds to the desktop. Keep the
+                    // reading surface solid and leave the native glass rim visible.
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.white)
+                        .padding(.horizontal, 4)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }, shape: shape)
         }
     }
 
