@@ -71,9 +71,10 @@ private struct PanelPalette {
     var surface: Color {
         isDark ? Color(red: 0.142, green: 0.148, blue: 0.191) : .white
     }
-    var rule: Color { foreground.opacity(isDark ? 0.10 : 0.13) }
-    var footer: Color { foreground.opacity(0.055) }
-    var tile: Color { foreground.opacity(isDark ? 0.025 : 0.035) }
+    var rule: Color { foreground.opacity(0.10) }
+    var footer: Color { foreground.opacity(isDark ? 0.055 : 0.024) }
+    var tile: Color { foreground.opacity(isDark ? 0.025 : 0.014) }
+    var frostedTint: Color { surface.opacity(isDark ? 0.20 : 0.64) }
     var quiet: Color {
         isDark ? Color(red: 0.64, green: 0.65, blue: 0.70) : Color(red: 0.33, green: 0.35, blue: 0.42)
     }
@@ -202,8 +203,9 @@ struct AnchoredPanelContent: View {
     private func glassPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
 #if LIGHTMONITOR_LIQUID_GLASS
         if #available(macOS 26.0, *) {
+            let material: Glass = palette.isDark ? .regular : .regular.tint(.white.opacity(0.60))
             content.background {
-                Color.clear.glassEffect(.regular, in: shape)
+                Color.clear.glassEffect(material, in: shape)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -216,7 +218,7 @@ struct AnchoredPanelContent: View {
     }
 
     private func frostedPanel<Content: View>(_ content: Content, shape: AnchoredPanelShape) -> some View {
-        content.background { shape.fill(palette.surface.opacity(palette.isDark ? 0.20 : 0.18)) }
+        content.background { shape.fill(palette.frostedTint) }
     }
 }
 
