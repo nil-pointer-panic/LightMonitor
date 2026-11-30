@@ -76,6 +76,11 @@ private struct PanelPalette {
                        startPoint: .top, endPoint: .bottom)
     }
     var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }
+    var controlAccent: Color {
+        isDark ? Color(red: 139 / 255, green: 219 / 255, blue: 203 / 255)
+               : Color(red: 24 / 255, green: 104 / 255, blue: 96 / 255)
+    }
+    var onAccent: Color { isDark ? Color(red: 0.06, green: 0.17, blue: 0.16) : .white }
     var rule: Color { foreground.opacity(isDark ? 0.15 : 0.12) }
     var stripe: Color { foreground.opacity(isDark ? 0.055 : 0.035) }
     var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.22) }
@@ -102,6 +107,73 @@ private struct PanelPalette {
         case .critical: return isDark ? Color(red: 1.0, green: 0.59, blue: 0.56) : Color(red: 0.67, green: 0.13, blue: 0.16)
         case .unknown: return quiet
         }
+    }
+}
+
+// Draw the selection from its binding so the active window never changes its tint.
+private struct SegmentButtonStyle: ButtonStyle {
+    let selected: Bool
+    let palette: PanelPalette
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? palette.onAccent : palette.foreground)
+            .background(selected ? palette.controlAccent : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+private struct PanelSegments<Value: Hashable>: View {
+    let label: String
+    @Binding var selection: Value
+    let options: [(value: Value, title: String)]
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.layoutDirection) private var layoutDirection
+    @FocusState private var focused: Value?
+
+    var body: some View {
+        let palette = PanelPalette(isDark: scheme == .dark)
+        let compact = controlSize == .small
+        HStack(spacing: 1) {
+            ForEach(options.indices, id: \.self) { index in
+                let option = options[index]
+                let selected = selection == option.value
+                Button {
+                    if !selected { selection = option.value }
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: compact ? 11 : 12, weight: selected ? .semibold : .medium))
+                        .padding(.horizontal, compact ? 7 : 9)
+                        .frame(minWidth: compact ? 34 : 42, minHeight: compact ? 18 : 21)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SegmentButtonStyle(selected: selected, palette: palette))
+                .focused($focused, equals: option.value)
+            }
+        }
+        .padding(2)
+        .background(palette.stripe, in: RoundedRectangle(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(palette.rule, lineWidth: 0.5).allowsHitTesting(false) }
+        .fixedSize()
+        .onKeyPress(.leftArrow) { moveFocus(by: layoutDirection == .leftToRight ? -1 : 1) }
+        .onKeyPress(.rightArrow) { moveFocus(by: layoutDirection == .leftToRight ? 1 : -1) }
+        .accessibilityRepresentation {
+            Picker(label, selection: $selection) {
+                ForEach(options.indices, id: \.self) { index in
+                    Text(options[index].title).tag(options[index].value)
+                }
+            }.pickerStyle(.segmented)
+        }
+    }
+
+    private func moveFocus(by step: Int) -> KeyPress.Result {
+        guard let focused, let current = options.firstIndex(where: { $0.value == focused }) else { return .ignored }
+        let next = current + step
+        guard options.indices.contains(next) else { return .handled }
+        selection = options[next].value
+        self.focused = selection
+        return .handled
     }
 }
 
@@ -260,9 +332,10 @@ struct MonitorPanel: View {
                 Spacer()
                 Button("活动监视器") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
-                }
+                }.foregroundStyle(palette.controlAccent)
                 Spacer()
                 Button(updater.checking ? "检查中…" : "检查更新") { updater.check() }
+                    .foregroundStyle(palette.controlAccent)
                     .disabled(updater.checking || updater.installing)
                 Spacer()
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.disabled(updater.installing).help("退出LightMonitor").accessibilityLabel("退出LightMonitor")
@@ -305,7 +378,7 @@ struct MonitorPanel: View {
                     if updater.installing {
                         ProgressView().controlSize(.small)
                     } else if !updater.canInstall, let url = updater.downloadURL {
-                        Link("前往下载", destination: url).foregroundStyle(palette.upload)
+                        Link("前往下载", destination: url).foregroundStyle(palette.controlAccent)
                     }
                 }
                 .font(.caption)
@@ -317,6 +390,8 @@ struct MonitorPanel: View {
                         .frame(maxWidth: .infinity, minHeight: 25)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(palette.controlAccent)
+                .foregroundStyle(palette.onAccent)
                 .controlSize(.large)
                 .disabled(updater.checking)
             }
@@ -353,7 +428,7 @@ struct MonitorPanel: View {
                     Text("可用 ").foregroundStyle(palette.quiet) + Text(gb(v.free)) + Text(" / 共 ").foregroundStyle(palette.quiet) + Text(gb(v.total))
                 } else { Text("磁盘容量暂不可读").foregroundStyle(palette.quiet) }
                 Spacer()
-                Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(palette.upload)
+                Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(palette.controlAccent)
             }.font(.system(size: 12)).padding(.top, 12)
             HStack(spacing: 10) {
                 Image(systemName: "globe").frame(width: 17).foregroundStyle(palette.quiet)
@@ -412,42 +487,35 @@ struct MonitorPanel: View {
         HStack {
             sectionTitle("应用占用")
             Spacer()
-            Picker("排行显示范围", selection: rankingScope) {
-                Text("前 10").tag(RankingScope.topTen)
-                Text("全部").tag(RankingScope.all)
-            }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
-                .font(.caption).padding(.trailing, 16).padding(.top, 14)
+            PanelSegments(label: "排行显示范围", selection: rankingScope,
+                          options: [(.topTen, "前 10"), (.all, "全部")])
+                .controlSize(.small).padding(.trailing, 16).padding(.top, 14)
         }
     }
 
     private var ranking: some View {
         VStack(spacing: 9) {
             HStack {
-                Picker("应用占用", selection: $state.ranking) {
-                    Text("CPU").tag(Ranking.cpu)
-                    Text("内存").tag(Ranking.memory)
-                    Text("磁盘").tag(Ranking.disk)
-                }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                PanelSegments(label: "应用占用", selection: $state.ranking,
+                              options: [(.cpu, "CPU"), (.memory, "内存"), (.disk, "磁盘")])
                 Spacer()
                 if state.ranking == .disk {
                     Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }.disabled(state.scanning)
                 } else if state.ranking == .memory {
-                    Picker("内存显示单位", selection: $memoryAsPercent) {
-                        Text("数值").tag(false)
-                        Text("百分比").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
-                     .help("百分比为应用物理内存足迹占本机物理内存的比例")
+                    PanelSegments(label: "内存显示单位", selection: $memoryAsPercent,
+                                  options: [(false, "数值"), (true, "百分比")])
+                        .controlSize(.small)
+                        .help("百分比为应用物理内存足迹占本机物理内存的比例")
                 }
             }.font(.caption)
             if state.ranking == .disk {
                 HStack(spacing: 8) {
                     Text("容量更新").foregroundStyle(palette.quiet)
-                    Picker("容量更新", selection: Binding(get: { state.capacityInterval }, set: { state.changeCapacityInterval?($0) })) {
-                        ForEach(CapacityInterval.allCases, id: \.self) { interval in
-                            Text(interval.title).tag(interval)
-                        }
-                    }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                    PanelSegments(label: "容量更新",
+                                  selection: Binding(get: { state.capacityInterval },
+                                                     set: { state.changeCapacityInterval?($0) }),
+                                  options: CapacityInterval.allCases.map { ($0, $0.title) })
+                        .controlSize(.small)
                 }.font(.caption)
                 HStack {
                     if let snapshot = state.capacitySnapshot {
@@ -457,7 +525,7 @@ struct MonitorPanel: View {
                             .help("上次成功更新容量的时间")
                     }
                     if state.capacityFailed { Text("读取失败").foregroundStyle(palette.amber) }
-                    Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(palette.upload)
+                    Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(palette.controlAccent)
                 }.font(.caption2).foregroundStyle(palette.quiet)
             }
             switch state.ranking {
