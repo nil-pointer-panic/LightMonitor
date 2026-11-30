@@ -53,13 +53,13 @@ open "build/LightMonitor.app"
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建通用版 ZIP，供测试下载，也可在 Actions 页面手动运行构建。正式 Release 由版本 Tag 或符合下文规则的主干发布提交触发。
 
-发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.17）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.17` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
+发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.0.18）和递增的 `CFBundleVersion`。PR 构建通过后，使用 `release: v1.0.18` 作为合并提交标题，可从 main 在 GitHub Actions 自动签名、创建 Tag 并发布，无需本机推送。也保留原有手动推送 Tag 的方式：
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.0.17
-git push origin v1.0.17
+git tag v1.0.18
+git push origin v1.0.18
 ```
 
 工作流会核对 Tag 与应用版本一致，编译 arm64 和 x86_64，合并并验证架构，执行 ad-hoc 签名并生成 ZIP，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。
@@ -88,7 +88,7 @@ git commit -m "chore: configure trusted update public key"
 | 网络 | Wi-Fi 和以太网接口的总上传、下载速度 | 每 2 秒采样一次 |
 | 磁盘容量 | 当前用户主目录所在卷的总容量、可用空间与占用比例 | 默认每 24 小时，可选 1 小时、12 小时、24 小时或仅手动刷新 |
 
-在「应用占用」中切换 CPU、内存和磁盘排行。CPU 百分比按整机算力计算。首次打开时短暂采样，重新打开时先显示上次读数。面板打开时应用 CPU 排行约每 4 秒刷新，菜单栏采样频率不变。内存可切换为实际用量或占物理内存的百分比。CPU 和内存排行先合计同一应用及其可归属的子进程，再各自排序，只在对应页面可见时统计。磁盘排行显示应用安装包的大小，可点击「重算安装包」更新。三个榜单默认显示前 10，可分别切到「全部」并记住选择；切换范围不会重新采样或扫描。CPU 榜优先显示 CPU 百分比并附带内存占比；内存榜优先显示内存用量或百分比，并附带 CPU 百分比。要查看未归属于应用的进程，可打开「活动监视器」。
+在「应用占用」中切换 CPU、内存和磁盘排行。分段按钮在浅色下以深青底白字表示选中，在深色下以薄荷青底深字表示选中。打开面板或点击底栏时，当前选项保持相同的配色。CPU 百分比按整机算力计算。首次打开时短暂采样，重新打开时先显示上次读数。面板打开时应用 CPU 排行约每 4 秒刷新，菜单栏采样频率不变。内存可切换为实际用量或占物理内存的百分比。CPU 和内存排行先合计同一应用及其可归属的子进程，再各自排序，只在对应页面可见时统计。磁盘排行显示应用安装包的大小，可点击「重算安装包」更新。三个榜单默认显示前 10，可分别切到「全部」并记住选择；切换范围不会重新采样或扫描。CPU 榜优先显示 CPU 百分比并附带内存占比；内存榜优先显示内存用量或百分比，并附带 CPU 百分比。要查看未归属于应用的进程，可打开「活动监视器」。
 
 ## 卸载残留
 
