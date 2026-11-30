@@ -1,0 +1,56 @@
+name: Capture panel appearances
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and open the panel
+        run: |
+          ./build.sh
+          open build/LightMonitor.app
+          sleep 2
+          open build/LightMonitor.app
+      - name: Capture the live panel in both appearances
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p previews
+          cat > "$RUNNER_TEMP/panel-frame.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let flags: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+          let windows = CGWindowListCopyWindowInfo(flags, kCGNullWindowID) as? [[String: Any]] ?? []
+          for window in windows where window[kCGWindowOwnerName as String] as? String == "LightMonitor" {
+              guard let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
+                    bounds["Width"]?.intValue == 340, (bounds["Height"]?.intValue ?? 0) > 200 else { continue }
+              print(["X", "Y", "Width", "Height"].map { String(bounds[$0]!.intValue) }.joined(separator: ","))
+              exit(0)
+          }
+          exit(1)
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/panel-frame.swift" -o "$RUNNER_TEMP/panel-frame"
+          for mode in light dark; do
+            dark=false
+            if [[ "$mode" == dark ]]; then dark=true; fi
+            osascript -e "with timeout of 12 seconds" -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark" -e "end timeout"
+            open build/LightMonitor.app
+            sleep 5
+            rect=$("$RUNNER_TEMP/panel-frame")
+            screencapture -x -R"$rect" "previews/monitor-$mode.png"
+            sips -g pixelWidth -g pixelHeight "previews/monitor-$mode.png"
+          done
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: panel-appearances
+          path: previews/*.png
+          if-no-files-found: warn
+          retention-days: 3
