@@ -59,7 +59,7 @@ final class UninstallMonitor {
 
     private func stamp(_ root: URL) throws -> RootStamp? {
         var info = stat()
-        guard Darwin.stat(root.path, &info) == 0 else {
+        guard fstatat(AT_FDCWD, root.path, &info, 0) == 0 else {
             let code = errno
             if code == ENOENT { return nil }
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: root.path])
