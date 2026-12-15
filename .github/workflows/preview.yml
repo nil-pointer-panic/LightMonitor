@@ -1,0 +1,87 @@
+name: Verify LightMonitor preview
+on:
+  push:
+    branches: [preview/matte-panel]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Build and check preview on macOS
+    if: github.ref == 'refs/heads/preview/matte-panel'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Check monitor sampling and uninstall inventory
+        if: matrix.runner == 'macos-26'
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          xcrun clang -O2 -c Metrics.c -o "$scratch/Metrics.o"
+          xcrun swiftc -parse-as-library -module-cache-path "$scratch/cache" -import-objc-header Metrics.h \
+            -framework AppKit -framework IOKit -framework CoreFoundation \
+            Sampling.swift Uninstall.swift scripts/CheckMonitoring.swift "$scratch/Metrics.o" -o "$scratch/check-monitoring"
+          "$scratch/check-monitoring"
+
+      - name: Build and package the side-by-side app
+        shell: bash
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          mode=native
+          if [[ "$RUNNER_LABEL" == macos-26 ]]; then mode=universal; fi
+          preview="build/LightMonitor Preview.app"
+          ./build.sh "$preview" "$mode"
+          plist="$preview/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier local.lightmonitor.menu.preview" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName LightMonitor Preview" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName LightMonitor Preview" "$plist"
+          rm -f "$preview/Contents/Resources/UpdatePublicKey.txt"
+          /usr/bin/codesign --force --sign - "$preview"
+          /usr/bin/codesign --verify --strict "$preview"
+          mkdir -p dist unpacked captures
+          ditto -c -k --keepParent "$preview" "dist/LightMonitor-Preview-Mac.zip"
+          ditto -x -k "dist/LightMonitor-Preview-Mac.zip" unpacked
+          unpacked="unpacked/LightMonitor Preview.app"
+          /usr/bin/codesign --verify --strict "$unpacked"
+          if [[ "$mode" == universal ]]; then
+            xcrun lipo "$unpacked/Contents/MacOS/LightMonitor" -verify_arch arm64 x86_64
+          fi
+          shasum -a 256 dist/LightMonitor-Preview-Mac.zip
+
+      - name: Exercise the unpacked app through the menu bar
+        shell: bash
+        run: |
+          export LIGHTMONITOR_UI_CAPTURE_DIR="$PWD/captures"
+          xcrun swift scripts/CheckPanelUI.swift "$PWD/unpacked/LightMonitor Preview.app"
+
+      - name: Upload universal trial ZIP
+        if: matrix.runner == 'macos-26'
+        uses: actions/upload-artifact@v5
+        with:
+          name: lightmonitor-preview-universal
+          path: dist/LightMonitor-Preview-Mac.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Upload native panel captures
+        if: matrix.runner == 'macos-26'
+        uses: actions/upload-artifact@v5
+        with:
+          name: lightmonitor-preview-screenshots
+          path: captures/*.png
+          if-no-files-found: error
+          retention-days: 7
