@@ -73,22 +73,26 @@ private struct PanelPalette {
 
     var foreground: Color { isDark ? .white : Color(white: 0.10) }
     var surface: Color {
-        isDark ? Color(red: 28 / 255, green: 29 / 255, blue: 32 / 255) : .white
+        isDark ? Color(red: 22 / 255, green: 26 / 255, blue: 34 / 255)
+               : Color(red: 249 / 255, green: 251 / 255, blue: 255 / 255)
     }
     var glassWash: LinearGradient {
-        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.63),
-                                surface.opacity(isDark ? 0.56 : 0.49)],
-                       startPoint: .top, endPoint: .bottom)
+        // This is a tint, not a second material: let the native glass show
+        // the desktop through the whole panel. Classic blur keeps its old tint.
+        let sky = supportsLiquidGlassPanel ? (isDark ? 0.36 : 0.40) : (isDark ? 0.70 : 0.63)
+        let floor = supportsLiquidGlassPanel ? (isDark ? 0.25 : 0.27) : (isDark ? 0.56 : 0.49)
+        return LinearGradient(colors: [surface.opacity(sky), surface.opacity(floor)],
+                              startPoint: .top, endPoint: .bottom)
     }
     var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }
     var controlAccent: Color {
-        isDark ? Color(red: 139 / 255, green: 219 / 255, blue: 203 / 255)
-               : Color(red: 24 / 255, green: 104 / 255, blue: 96 / 255)
+        isDark ? Color(red: 177 / 255, green: 210 / 255, blue: 252 / 255)
+               : Color(red: 37 / 255, green: 77 / 255, blue: 129 / 255)
     }
-    var onAccent: Color { isDark ? Color(red: 0.06, green: 0.17, blue: 0.16) : .white }
+    var onAccent: Color { isDark ? Color(red: 0.07, green: 0.12, blue: 0.20) : .white }
     var rule: Color { foreground.opacity(isDark ? 0.15 : 0.12) }
-    var stripe: Color { foreground.opacity(isDark ? 0.055 : 0.035) }
-    var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.22) }
+    var stripe: Color { foreground.opacity(isDark ? 0.05 : 0.028) }
+    var tile: Color { Color.white.opacity(isDark ? 0.075 : 0.15) }
     var amber: Color {
         isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
     }
@@ -99,7 +103,7 @@ private struct PanelPalette {
         isDark ? Color(red: 0.37, green: 0.87, blue: 0.72) : Color(red: 0.0, green: 0.36, blue: 0.28)
     }
     var temperature: Color {
-        isDark ? Color(red: 1.0, green: 0.51, blue: 0.32) : Color(red: 0.72, green: 0.26, blue: 0.12)
+        isDark ? Color(red: 1.0, green: 0.65, blue: 0.49) : Color(red: 0.60, green: 0.25, blue: 0.15)
     }
     var success: Color {
         isDark ? Color(red: 0.49, green: 0.86, blue: 0.58) : Color(red: 0.06, green: 0.37, blue: 0.17)
