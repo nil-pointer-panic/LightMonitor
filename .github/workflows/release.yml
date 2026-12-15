@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, preview/native-glass]
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ jobs:
   build:
     name: Build macOS Universal
     if: >-
-      github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/preview/native-glass' || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
+      github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
     outputs:
       version: ${{ steps.package.outputs.version }}
     runs-on: macos-26
@@ -76,37 +76,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
-      - name: Package and verify the universal preview bundle
-        if: github.ref == 'refs/heads/preview/native-glass'
-        run: bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" universal
-
-      - name: Upload universal trial ZIP
-        if: github.ref == 'refs/heads/preview/native-glass'
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-glass-preview-universal
-          path: preview-dist/LightMonitor-Glass-Preview-Mac.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-      - name: Exercise the unpacked universal trial
-        if: github.ref == 'refs/heads/preview/native-glass'
-        env:
-          LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
-        run: bash scripts/CheckGlassWithDesktop.sh "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
-
-      - name: Upload native preview captures
-        if: always() && github.ref == 'refs/heads/preview/native-glass'
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-glass-preview-screenshots
-          path: preview-captures/*.png
-          if-no-files-found: warn
-          retention-days: 7
-
       - name: Upload build artifact
-        if: github.ref != 'refs/heads/preview/native-glass'
         uses: actions/upload-artifact@v5
         with:
           name: macos-universal
@@ -117,7 +87,7 @@ jobs:
 
   check-frosted-panel:
     name: Check macOS 15 frosted panel
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/preview/native-glass'
+    if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -125,51 +95,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./build.sh
-      - if: github.event_name == 'pull_request'
-        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
-      - name: Verify the unpacked trial on macOS 15
-        if: github.ref == 'refs/heads/preview/native-glass'
-        run: |
-          bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" native
-          xcrun swift scripts/CheckGlassPreview.swift "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
-
-
-  check-xcode-27-preview:
-    name: Check the same universal glass preview on macOS 27
-    needs: build
-    if: always() && !cancelled() && github.ref == 'refs/heads/preview/native-glass'
-    runs-on: xcode-27
-    continue-on-error: true
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Download the verified universal preview
-        uses: actions/download-artifact@v5
-        with:
-          name: lightmonitor-glass-preview-universal
-          path: preview-dist
-      - name: Exercise the same universal app and capture the glass on macOS 27
-        env:
-          LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
-        run: |
-          set -euo pipefail
-          sw_vers -productVersion
-          xcrun --sdk macosx --show-sdk-version
-          shasum -a 256 preview-dist/LightMonitor-Glass-Preview-Mac.zip
-          mkdir -p preview-unpacked preview-captures
-          ditto -x -k preview-dist/LightMonitor-Glass-Preview-Mac.zip preview-unpacked
-          codesign --verify --strict "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
-          bash scripts/CheckGlassWithDesktop.sh "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
-      - name: Upload composited macOS 27 captures
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-glass-macos27-screenshots
-          path: preview-captures/*.png
-          if-no-files-found: warn
-          retention-days: 7
+      - run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
   release:
     name: Publish GitHub Release
