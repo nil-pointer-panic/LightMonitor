@@ -102,6 +102,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show() {
         guard !panel.isVisible, let button = bar.button, button.window?.screen != nil else { return }
         panelSessionOpen = true
+        // Reset only on a new presentation, not when a ranking refreshes or a tab changes.
+        state.scrollSession &+= 1
         state.expireCPURanking()
         detailGeneration &+= 1
         let generation = detailGeneration
@@ -126,8 +128,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         state.memoryApps = []
         state.page = .system
-        // Start the next menu-bar presentation at the top, without resetting updater state.
-        state.scrollSession &+= 1
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

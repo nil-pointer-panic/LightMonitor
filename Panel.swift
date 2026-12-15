@@ -571,6 +571,7 @@ struct MonitorPanel: View {
                             let app = apps[index]
                             metricTableRow(app.name, cpuValue(app.cpuPercent), memoryPercent(app.bytes),
                                            path: app.path, shaded: index.isMultiple(of: 2) == false)
+                                .id(app.path)
                         }
                     } else {
                         Text(currentApps == nil ? "—" : "暂无可读取的应用 CPU 数据")
@@ -588,6 +589,7 @@ struct MonitorPanel: View {
                             let app = state.memoryApps[index]
                             metricTableRow(app.name, memoryValue(app.bytes), cpuValue(app.cpuPercent),
                                            path: app.path, shaded: index.isMultiple(of: 2) == false)
+                                .id(app.path)
                         }
                     }
                 }.id("memory-ranking")
@@ -624,12 +626,32 @@ struct MonitorPanel: View {
         }
         .font(.system(size: 12)).padding(.horizontal, 6).padding(.vertical, 6)
         .background { if shaded { RoundedRectangle(cornerRadius: 5).fill(palette.stripe) } }
+        .contentShape(Rectangle())
+        .contextMenu { applicationActions(name: name, path: path) }
         .help(path)
     }
 
     private func row(_ name: String, _ amount: String, path: String) -> some View {
         HStack { Text(name).lineLimit(1); Spacer(); Text(amount).monospacedDigit().foregroundStyle(palette.quiet) }
-            .font(.system(size: 12)).padding(.vertical, 7).overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }.help(path)
+            .font(.system(size: 12)).padding(.vertical, 7)
+            .overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }
+            .contentShape(Rectangle())
+            .contextMenu { applicationActions(name: name, path: path) }
+            .help(path)
+    }
+
+    @ViewBuilder
+    private func applicationActions(name: String, path: String) -> some View {
+        Button("复制应用名称") {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(name, forType: .string)
+        }
+        Button("在访达中显示") {
+            // The app may be gone by the time the user opens the menu.
+            guard FileManager.default.fileExists(atPath: path) else { NSSound.beep(); return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: true)])
+        }
     }
 
     @ViewBuilder private var residues: some View {
