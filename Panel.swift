@@ -71,38 +71,27 @@ final class PanelState: ObservableObject {
 private struct PanelPalette {
     let isDark: Bool
 
-    var foreground: Color { isDark ? .white : Color(white: 0.10) }
-    var surface: Color {
-        isDark ? Color(red: 28 / 255, green: 29 / 255, blue: 32 / 255) : .white
+    private func rgb(_ color: UInt32) -> Color {
+        Color(red: Double((color >> 16) & 255) / 255,
+              green: Double((color >> 8) & 255) / 255,
+              blue: Double(color & 255) / 255)
     }
-    var glassWash: LinearGradient {
-        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.63),
-                                surface.opacity(isDark ? 0.56 : 0.49)],
-                       startPoint: .top, endPoint: .bottom)
-    }
-    var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }
-    var controlAccent: Color {
-        isDark ? Color(red: 139 / 255, green: 219 / 255, blue: 203 / 255)
-               : Color(red: 24 / 255, green: 104 / 255, blue: 96 / 255)
-    }
-    var onAccent: Color { isDark ? Color(red: 0.06, green: 0.17, blue: 0.16) : .white }
-    var rule: Color { foreground.opacity(isDark ? 0.15 : 0.12) }
-    var stripe: Color { foreground.opacity(isDark ? 0.055 : 0.035) }
-    var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.22) }
-    var amber: Color {
-        isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
-    }
-    var upload: Color {
-        isDark ? Color(red: 0.44, green: 0.76, blue: 1.0) : Color(red: 0.0, green: 0.29, blue: 0.65)
-    }
-    var download: Color {
-        isDark ? Color(red: 0.37, green: 0.87, blue: 0.72) : Color(red: 0.0, green: 0.36, blue: 0.28)
-    }
-    var temperature: Color {
-        isDark ? Color(red: 1.0, green: 0.51, blue: 0.32) : Color(red: 0.72, green: 0.26, blue: 0.12)
-    }
-    var success: Color {
-        isDark ? Color(red: 0.49, green: 0.86, blue: 0.58) : Color(red: 0.06, green: 0.37, blue: 0.17)
+
+    var foreground: Color { rgb(isDark ? 0xEDF2F8 : 0x1D2735) }
+    var quiet: Color { rgb(isDark ? 0xB1BECF : 0x536173) }
+    var surface: Color { rgb(isDark ? 0x1D232D : 0xFBFCFE) }
+    var card: Color { rgb(isDark ? 0x232B37 : 0xFFFFFF) }
+    var rule: Color { rgb(isDark ? 0x394558 : 0xD9E0EB) }
+    var control: Color { rgb(isDark ? 0x293444 : 0xEFF2F7) }
+    var selectedControl: Color { rgb(isDark ? 0x2F466A : 0xE8EFFD) }
+    var controlAccent: Color { rgb(isDark ? 0xA2C2FF : 0x225CCE) }
+    var onAccent: Color { rgb(isDark ? 0x19263B : 0xFFFFFF) }
+    var amber: Color { rgb(isDark ? 0xF2BF78 : 0x865216) }
+    var success: Color { rgb(isDark ? 0x8CDAB3 : 0x137451) }
+
+    func cardBackground() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return shape.fill(card).overlay { shape.strokeBorder(rule, lineWidth: 0.75) }
     }
 
     func pressure(_ pressure: Pressure) -> Color {
@@ -122,8 +111,9 @@ private struct SegmentButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(selected ? palette.onAccent : palette.foreground)
-            .background(selected ? palette.controlAccent : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(selected ? palette.controlAccent : palette.quiet)
+            .background(selected ? palette.selectedControl : palette.control,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -140,7 +130,7 @@ private struct PanelSegments<Value: Hashable>: View {
     var body: some View {
         let palette = PanelPalette(isDark: scheme == .dark)
         let compact = controlSize == .small
-        HStack(spacing: 1) {
+        HStack(spacing: 3) {
             ForEach(options.indices, id: \.self) { index in
                 let option = options[index]
                 let selected = selection == option.value
@@ -157,9 +147,6 @@ private struct PanelSegments<Value: Hashable>: View {
                 .focused($focused, equals: option.value)
             }
         }
-        .padding(2)
-        .background(palette.stripe, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(palette.rule, lineWidth: 0.5).allowsHitTesting(false) }
         .fixedSize()
         .onKeyPress(.leftArrow) { moveFocus(by: layoutDirection == .leftToRight ? -1 : 1) }
         .onKeyPress(.rightArrow) { moveFocus(by: layoutDirection == .leftToRight ? 1 : -1) }
@@ -192,20 +179,31 @@ private struct TrafficPlot: View {
     var body: some View {
         Canvas { context, size in
             let ceiling = max(1024, history.compactMap { $0 }.map { max($0.up, $0.down) }.max() ?? 0)
+            var grid = Path()
+            let gridlines: [CGFloat] = [0.2, 0.55, 0.9]
+            for fraction in gridlines {
+                let y = size.height * fraction
+                grid.move(to: CGPoint(x: 1, y: y))
+                grid.addLine(to: CGPoint(x: size.width - 1, y: y))
+            }
+            context.stroke(grid, with: .color(palette.rule), lineWidth: 0.5)
             for isUp in [true, false] {
-                let color = isUp ? palette.upload : palette.download
+                let color = isUp ? palette.quiet : palette.controlAccent
                 var segment: [CGPoint] = []
                 func stroke() {
                     guard let first = segment.first, let last = segment.last else { return }
                     var line = Path()
                     line.move(to: first)
                     for point in segment.dropFirst() { line.addLine(to: point) }
-                    var area = line
-                    area.addLine(to: CGPoint(x: last.x, y: size.height))
-                    area.addLine(to: CGPoint(x: first.x, y: size.height))
-                    area.closeSubpath()
-                    context.fill(area, with: .color(color.opacity(0.19)))
-                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    if !isUp {
+                        var area = line
+                        area.addLine(to: CGPoint(x: last.x, y: size.height))
+                        area.addLine(to: CGPoint(x: first.x, y: size.height))
+                        area.closeSubpath()
+                        context.fill(area, with: .color(color.opacity(0.085)))
+                    }
+                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: isUp ? 1.15 : 1.65,
+                                                                                  lineJoin: .round, dash: isUp ? [3, 2] : []))
                     if segment.count == 1 { context.fill(Path(ellipseIn: CGRect(x: first.x - 1, y: first.y - 1, width: 2, height: 2)), with: .color(color)) }
                     segment.removeAll(keepingCapacity: true)
                 }
@@ -255,8 +253,8 @@ struct PanelContent: View {
         if reduceTransparency {
             monitorPanelShape.fill(palette.surface)
         } else {
-            // Leave the native highlight visible around the light panel.
-            let wash = monitorPanelShape.inset(by: palette.isDark ? 0 : 1).fill(palette.glassWash)
+            // Keep the material at the rim; text sits on an almost opaque surface.
+            let wash = monitorPanelShape.inset(by: 1).fill(palette.surface.opacity(0.97))
 #if LIGHTMONITOR_LIQUID_GLASS
             if #available(macOS 26.0, *) {
                 wash.glassEffect(.regular, in: monitorPanelShape)
@@ -312,7 +310,6 @@ struct MonitorPanel: View {
                                 state.ranking = category
                                 scroll.scrollTo("ranking", anchor: .top)
                             }
-                            Rectangle().fill(palette.rule).frame(height: 1)
                             rankingHeader.id("ranking")
                             ranking
                         }
@@ -341,7 +338,7 @@ struct MonitorPanel: View {
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.disabled(updater.installing).help("退出LightMonitor").accessibilityLabel("退出LightMonitor")
             }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 16)
              .frame(height: 34)
-             .background(palette.stripe)
+             .background(palette.control)
              .overlay(alignment: .top) { Rectangle().fill(palette.rule).frame(height: 0.5) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
          .scrollIndicators(.never)
@@ -351,9 +348,11 @@ struct MonitorPanel: View {
     private var panelHeader: some View {
         HStack(spacing: 8) {
             if state.page == .system {
-                Text("系统监控")
-                    .font(.system(size: 14, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("LightMonitor").font(.system(size: 17, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("系统监控").font(.system(size: 10)).foregroundStyle(palette.quiet)
+                }
             } else {
                 Button { state.page = .system } label: {
                     Label("返回监控", systemImage: "chevron.left")
@@ -367,7 +366,7 @@ struct MonitorPanel: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(palette.controlAccent)
                     .frame(width: 28, height: 26)
-                    .background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
+                    .background(palette.control, in: RoundedRectangle(cornerRadius: 7))
                     .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(palette.rule, lineWidth: 0.5) }
                     .contentShape(Rectangle())
             }
@@ -377,7 +376,7 @@ struct MonitorPanel: View {
             .help("当前外观为" + appearancePreference.mode.title + "，点击切换为" + appearancePreference.mode.next.title)
         }
         .padding(.horizontal, 16)
-        .frame(height: 38)
+        .frame(height: 44)
     }
 
     private var updateNotice: some View {
@@ -438,45 +437,56 @@ struct MonitorPanel: View {
             .padding(.horizontal, 16).padding(.top, 14)
     }
 
-    private func metric(_ value: String, _ label: String, color: Color? = nil) -> some View {
-        VStack(spacing: 7) {
-            Text(value).font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
-                .foregroundStyle(color ?? palette.foreground)
-            Text(label).font(.system(size: 12)).foregroundStyle(palette.quiet)
-        }.frame(maxWidth: .infinity)
+    private func metric(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 10, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(palette.quiet)
+            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(8)
+        .background { palette.cardBackground().allowsHitTesting(false) }
+        .accessibilityElement(children: .combine)
     }
 
     private func overview(selectRanking: @escaping (Ranking) -> Void) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                metric(temperature, "CPU 温度", color: palette.temperature)
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                metric(temperature, "CPU 温度")
                 metric(rpm, "风扇转速 · RPM")
                 metric(diskPercent, "磁盘占用")
-            }.padding(.vertical, 15)
-            Rectangle().fill(palette.rule).frame(height: 1)
-            HStack(spacing: 8) {
-                Image(systemName: "internaldrive").frame(width: 17).foregroundStyle(palette.quiet)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "internaldrive").foregroundStyle(palette.quiet)
                 if let v = state.volume {
                     Text("可用 ").foregroundStyle(palette.quiet) + Text(gb(v.free)) + Text(" / 共 ").foregroundStyle(palette.quiet) + Text(gb(v.total))
                 } else { Text("磁盘容量暂不可读").foregroundStyle(palette.quiet) }
                 Spacer()
                 Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(palette.controlAccent)
-            }.font(.system(size: 12)).padding(.top, 12)
-            HStack(spacing: 10) {
-                Image(systemName: "globe").frame(width: 17).foregroundStyle(palette.quiet)
-                network(state.rate?.up, symbol: "arrow.up.to.line", tint: palette.upload, label: "上传")
-                network(state.rate?.down, symbol: "arrow.down.to.line", tint: palette.download, label: "下载")
-                Spacer()
-                Text("近 1 分钟").font(.system(size: 10)).foregroundStyle(palette.quiet)
-            }.padding(.top, 9)
-            TrafficPlot(history: state.history, palette: palette).frame(height: 42).padding(.vertical, 7)
-            HStack(spacing: 8) {
+            }
+            .font(.system(size: 11))
+            .padding(.horizontal, 2)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("网络").font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Text("近 1 分钟").font(.system(size: 10)).foregroundStyle(palette.quiet)
+                }
+                HStack(spacing: 8) {
+                    network(state.rate?.down, symbol: "arrow.down", tint: palette.controlAccent, label: "下载")
+                    network(state.rate?.up, symbol: "arrow.up", tint: palette.quiet, label: "上传")
+                }
+                TrafficPlot(history: state.history, palette: palette).frame(height: 34)
+            }
+            .padding(9)
+            .background { palette.cardBackground().allowsHitTesting(false) }
+            HStack(spacing: 6) {
                 tile("内存压力", symbol: "memorychip", value: state.pressure.name, tint: palette.pressure(state.pressure)) {
                     selectRanking(.memory)
                 }
-                tile("卸载嗅探", symbol: "trash", value: state.watcherStatus,
-                     tint: watcherTint) { state.page = .residue }
-            }.padding(.bottom, 11)
+                tile("卸载嗅探", symbol: "trash", value: state.watcherStatus, tint: watcherTint) { state.page = .residue }
+            }
         }.padding(.horizontal, 16)
     }
 
@@ -484,7 +494,7 @@ struct MonitorPanel: View {
         if !state.reviews.isEmpty { return palette.amber }
         guard state.watcherEnabled else { return palette.quiet }
         if state.watcherReadFailed { return palette.amber }
-        return palette.success
+        return palette.quiet
     }
 
     private func gb(_ bytes: Int64) -> String { String(format: "%.0f GB", Double(bytes) / 1e9) }
@@ -502,8 +512,7 @@ struct MonitorPanel: View {
                 HStack { Circle().fill(tint).frame(width: 5, height: 5); Text(value); Spacer(); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.quiet) }
                     .foregroundStyle(tint)
             }.font(.system(size: 12)).padding(9)
-            .background(palette.tile, in: RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.rule, lineWidth: 0.5) }
+            .background { palette.cardBackground().allowsHitTesting(false) }
             .contentShape(Rectangle())
         }
     }
@@ -570,7 +579,7 @@ struct MonitorPanel: View {
                         ForEach(cpuRankingScope.visible(apps).indices, id: \.self) { index in
                             let app = apps[index]
                             metricTableRow(app.name, cpuValue(app.cpuPercent), memoryPercent(app.bytes),
-                                           path: app.path, shaded: index.isMultiple(of: 2) == false)
+                                           path: app.path)
                         }
                     } else {
                         Text(currentApps == nil ? "—" : "暂无可读取的应用 CPU 数据")
@@ -587,7 +596,7 @@ struct MonitorPanel: View {
                         ForEach(memoryRankingScope.visible(state.memoryApps).indices, id: \.self) { index in
                             let app = state.memoryApps[index]
                             metricTableRow(app.name, memoryValue(app.bytes), cpuValue(app.cpuPercent),
-                                           path: app.path, shaded: index.isMultiple(of: 2) == false)
+                                           path: app.path)
                         }
                     }
                 }.id("memory-ranking")
@@ -615,7 +624,7 @@ struct MonitorPanel: View {
     }
 
     private func metricTableRow(_ name: String, _ primary: String, _ secondary: String,
-                                path: String, shaded: Bool) -> some View {
+                                path: String) -> some View {
         HStack(spacing: 6) {
             Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             Text(primary).monospacedDigit().frame(width: 70, alignment: .trailing)
@@ -623,7 +632,7 @@ struct MonitorPanel: View {
                 .frame(width: 54, alignment: .trailing)
         }
         .font(.system(size: 12)).padding(.horizontal, 6).padding(.vertical, 6)
-        .background { if shaded { RoundedRectangle(cornerRadius: 5).fill(palette.stripe) } }
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }
         .help(path)
     }
 

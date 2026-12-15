@@ -54,7 +54,7 @@ struct VisiblePanel {
         Thread.sleep(forTimeInterval: 0.4)
     }
 
-    func checkCornersAndReadDarkMode() throws -> Bool {
+    func checkCornersAndReadDarkMode(saveTo: URL? = nil) throws -> Bool {
         let png = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: png) }
         try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(id), png.path])
@@ -72,6 +72,7 @@ struct VisiblePanel {
         guard let color = image.colorAt(x: w / 2, y: h - 40)?.usingColorSpace(.sRGB) else {
             throw CheckFailure("Could not read panel surface color")
         }
+        if let saveTo { try Data(contentsOf: png).write(to: saveTo) }
         return color.greenComponent < 0.5
     }
 }
@@ -97,13 +98,19 @@ func check(_ appURL: URL) throws {
     panel.click(x: panel.frame.width / 2, y: -18)
     let reopened = try waitFor("menu-bar click to reopen the panel") { VisiblePanel.find(pid: app.processIdentifier) }
     let automatic = try reopened.checkCornersAndReadDarkMode()
-    for expectedDark in [true, false, automatic] {
+    let captureDirectory = ProcessInfo.processInfo.environment["LIGHTMONITOR_UI_CAPTURE_DIR"]
+        .map { URL(fileURLWithPath: $0, isDirectory: true) }
+    for (index, expectedDark) in [true, false, automatic].enumerated() {
         reopened.click(x: reopened.frame.width - 30, y: 19)
         for x in [48, reopened.frame.width - 95] as [CGFloat] {
             reopened.click(x: x, y: reopened.frame.height - 17)
             guard try reopened.checkCornersAndReadDarkMode() == expectedDark else {
                 throw CheckFailure("Appearance mismatch after theme and footer clicks")
             }
+        }
+        if index < 2, let captureDirectory {
+            let name = expectedDark ? "LightMonitor-Dark.png" : "LightMonitor-Light.png"
+            _ = try reopened.checkCornersAndReadDarkMode(saveTo: captureDirectory.appendingPathComponent(name))
         }
     }
 }
