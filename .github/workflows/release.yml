@@ -29,6 +29,18 @@ jobs:
       - name: Test update signature
         run: ./scripts/update-signing.sh self-test
 
+      - name: Check monitor sampling and uninstall inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          xcrun clang -O2 -c Metrics.c -o "$scratch/Metrics.o"
+          xcrun swiftc -parse-as-library -module-cache-path "$scratch/cache" -import-objc-header Metrics.h \
+            -framework AppKit -framework IOKit -framework CoreFoundation \
+            Sampling.swift Uninstall.swift scripts/CheckMonitoring.swift "$scratch/Metrics.o" -o "$scratch/check-monitoring"
+          "$scratch/check-monitoring"
+
       - name: Build and package
         id: package
         shell: bash

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 struct Installed {
     let id: String
@@ -21,20 +22,51 @@ struct Review: Identifiable {
 }
 
 final class UninstallMonitor {
+    private struct RootStamp: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+        let changedSeconds: Int
+        let changedNanoseconds: Int
+    }
+
+    private static let inventoryFallback: TimeInterval = 120
+    private static let confirmationDelay: TimeInterval = 20
+
     let roots: [URL]
     let library: URL
     let lookup: (String) -> [URL]
     private let fm = FileManager.default
+    private let readBundleID: (URL) -> String?
+    private var lastInventoryAt: TimeInterval?
+    private var rootStamps: [RootStamp?] = []
     private var previous: [String: Installed] = [:]
     private var missing: [String: (app: Installed, since: TimeInterval)] = [:]
 
     init(roots: [URL] = [URL(fileURLWithPath: "/Applications"),
                          FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")],
          library: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
-         lookup: @escaping (String) -> [URL] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }) {
+         lookup: @escaping (String) -> [URL] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) },
+         readBundleID: @escaping (URL) -> String? = {
+             NSDictionary(contentsOf: $0.appendingPathComponent("Contents/Info.plist"))?["CFBundleIdentifier"] as? String
+         }) {
         self.roots = roots
         self.library = library.resolvingSymlinksInPath()
         self.lookup = lookup
+        self.readBundleID = readBundleID
+    }
+
+    private func stamp(_ root: URL) throws -> RootStamp? {
+        var info = stat()
+        guard Darwin.stat(root.path, &info) == 0 else {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: root.path])
+        }
+        return RootStamp(device: info.st_dev, inode: info.st_ino,
+                         modifiedSeconds: info.st_mtimespec.tv_sec, modifiedNanoseconds: info.st_mtimespec.tv_nsec,
+                         changedSeconds: info.st_ctimespec.tv_sec, changedNanoseconds: info.st_ctimespec.tv_nsec)
     }
 
     func inventory() throws -> [String: Installed] {
@@ -43,13 +75,12 @@ final class UninstallMonitor {
             let urls: [URL]
             do {
                 urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+                    [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code) {
                 continue
             }
             for url in urls where url.pathExtension.lowercased() == "app" {
-                guard let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
-                      let id = info["CFBundleIdentifier"] as? String,
-                      Self.validID(id) else { continue }
+                guard let id = readBundleID(url), Self.validID(id) else { continue }
                 apps[id] = Installed(id: id, name: url.deletingPathExtension().lastPathComponent,
                                      url: url, reference: (url as NSURL).fileReferenceURL() as NSURL?)
             }
@@ -75,13 +106,21 @@ final class UninstallMonitor {
     }
 
     func scan(now: TimeInterval) throws -> [Review] {
+        // Compare directory metadata every tick, not every bundle's Info.plist.
+        // Sampling it before the inventory also detects changes during a scan next time.
+        let stamps = try roots.map(stamp)
+        let confirmationDue = missing.values.contains { now - $0.since >= Self.confirmationDelay }
+        let fallbackDue = lastInventoryAt.map { now - $0 >= Self.inventoryFallback } ?? true
+        guard stamps != rootStamps || confirmationDue || fallbackDue else { return [] }
         let current = try inventory()
+        lastInventoryAt = now
+        rootStamps = stamps
         for (id, app) in previous where current[id] == nil { missing[id] = (app, now) }
         previous = current
         var reviews: [Review] = []
         for (id, item) in missing {
             if current[id] != nil { missing.removeValue(forKey: id); continue }
-            guard now - item.since >= 20 else { continue }
+            guard now - item.since >= Self.confirmationDelay else { continue }
             missing.removeValue(forKey: id)
             guard !stillInstalled(item.app, inventory: current) else { continue }
             let files = candidates(for: id)

@@ -107,6 +107,17 @@ struct AppUsage: Identifiable {
     var name: String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }
 }
 
+struct CPURankingSnapshot {
+    let apps: [AppUsage]
+    let sampledAt: ContinuousClock.Instant
+
+    func freshApps(at now: ContinuousClock.Instant = .now) -> [AppUsage]? {
+        let age = sampledAt.duration(to: now)
+        // A normal update is every ~4 seconds. Do not pass off older readings as live.
+        return age >= .zero && age <= .seconds(5) ? apps : nil
+    }
+}
+
 private struct ProcessSample {
     let parent: Int32
     let app: String?

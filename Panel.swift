@@ -27,7 +27,12 @@ final class PanelState: ObservableObject {
     var changeCapacityInterval: ((CapacityInterval) -> Void)?
     var refreshCapacity: (() -> Void)?
     @Published var history: [Rate?] = []
-    @Published var cpuApps: [AppUsage]?
+    @Published var cpuRankingSnapshot: CPURankingSnapshot?
+    var cpuApps: [AppUsage]? { cpuRankingSnapshot?.freshApps() }
+
+    func expireCPURanking() {
+        if cpuRankingSnapshot != nil, cpuApps == nil { cpuRankingSnapshot = nil }
+    }
     @Published var memoryApps: [AppUsage] = []
     @Published var packages: [DiskApp] = []
     @Published var scanning = false
@@ -39,8 +44,8 @@ final class PanelState: ObservableObject {
     @Published var watcherReadFailed = false
     var changeWatcherEnabled: ((Bool) -> Void)?
     var watcherStatus: String {
-        guard watcherEnabled else { return "已关闭" }
         if !reviews.isEmpty { return "待确认 \(reviews.count) 项" }
+        guard watcherEnabled else { return "已关闭" }
         return watcherReadFailed ? "目录暂不可读" : "已开启"
     }
     @Published var result = ""
@@ -476,8 +481,9 @@ struct MonitorPanel: View {
     }
 
     private var watcherTint: Color {
+        if !state.reviews.isEmpty { return palette.amber }
         guard state.watcherEnabled else { return palette.quiet }
-        if state.watcherReadFailed || !state.reviews.isEmpty { return palette.amber }
+        if state.watcherReadFailed { return palette.amber }
         return palette.success
     }
 
@@ -558,7 +564,8 @@ struct MonitorPanel: View {
             switch state.ranking {
             case .cpu:
                 LazyVStack(spacing: 0) {
-                    if let apps = state.cpuApps, !apps.isEmpty {
+                    let currentApps = state.cpuApps
+                    if let apps = currentApps, !apps.isEmpty {
                         metricTableHeader("CPU %", "内存 %")
                         ForEach(cpuRankingScope.visible(apps).indices, id: \.self) { index in
                             let app = apps[index]
@@ -566,7 +573,8 @@ struct MonitorPanel: View {
                                            path: app.path, shaded: index.isMultiple(of: 2) == false)
                         }
                     } else {
-                        Text(state.cpuApps == nil ? "正在采样 CPU…" : "暂无可读取的应用 CPU 数据")
+                        Text(currentApps == nil ? "—" : "暂无可读取的应用 CPU 数据")
+                            .accessibilityLabel(currentApps == nil ? "正在采样 CPU" : "暂无可读取的应用 CPU 数据")
                             .foregroundStyle(palette.quiet).padding()
                     }
                 }.id("cpu-ranking")

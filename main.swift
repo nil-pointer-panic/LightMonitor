@@ -12,6 +12,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let dot = PressureDot()
     private let queue = DispatchQueue(label: "local.lightmonitor.sampling", qos: .utility)
     private let diskQueue = DispatchQueue(label: "local.lightmonitor.disk", qos: .utility)
+    private let watcherQueue = DispatchQueue(label: "local.lightmonitor.uninstall", qos: .utility)
     private var watcher: UninstallMonitor?
     private var watcherTimer: DispatchSourceTimer?
     private var timer: DispatchSourceTimer?
@@ -30,6 +31,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var cpuWarmup: DispatchWorkItem?
     private var demand = DetailDemand.none
     private var detailsOpen = false // sampling queue only
+    private var samplingGeneration: UInt = 0 // sampling queue only
+    private var detailGeneration: UInt = 0 // main thread only
+    private var panelSessionOpen = false // main thread only
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -85,7 +89,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dot.frame = NSRect(x: marginX + 18, y: marginY + (button.isFlipped ? 14 : 2), width: 6, height: 6)
         dot.layer?.backgroundColor = pressure.color.cgColor
         let load = cpu.map { String(format: "%.0f%%", $0) } ?? "—"
-        let info = "CPU " + load + "，内存压力" + pressure.name + "，上传 " + speed(rate?.up) + "，下载 " + speed(rate?.down)
+        let pending = state.reviews.isEmpty ? "" : "，卸载残留待确认 \(state.reviews.count) 项"
+        let info = "CPU " + load + "，内存压力" + pressure.name + "，上传 " + speed(rate?.up) + "，下载 " + speed(rate?.down) + pending
         button.toolTip = info
         button.setAccessibilityLabel("LightMonitor，" + info)
     }
@@ -96,9 +101,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func show() {
         guard !panel.isVisible, let button = bar.button, button.window?.screen != nil else { return }
+        panelSessionOpen = true
+        state.expireCPURanking()
+        detailGeneration &+= 1
+        let generation = detailGeneration
         let requested = state.detailDemand
         queue.async {
-            self.resetDetailSampling(to: requested)
+            self.resetDetailSampling(to: requested, generation: generation)
             self.detailsOpen = true
             self.backgroundMetrics?.schedule(deadline: .distantFuture)
             self.sample(networkDue: false, metricsDue: true)
@@ -107,9 +116,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        panelSessionOpen = false
+        detailGeneration &+= 1
+        let generation = detailGeneration
         queue.async {
             self.detailsOpen = false
-            self.resetDetailSampling(to: .none)
+            self.resetDetailSampling(to: .none, generation: generation)
             self.backgroundMetrics?.schedule(deadline: .now() + 5, repeating: 5, leeway: .milliseconds(150))
         }
         state.memoryApps = []
@@ -124,18 +136,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateDemand() {
-        guard panel.isVisible else { return }
+        guard panelSessionOpen else { return }
+        state.expireCPURanking()
+        detailGeneration &+= 1
+        let generation = detailGeneration
         let requested = state.detailDemand
         state.memoryApps = []
         queue.async {
-            guard self.detailsOpen, self.demand != requested else { return }
-            self.resetDetailSampling(to: requested)
+            guard self.detailsOpen else { return }
+            self.resetDetailSampling(to: requested, generation: generation)
             self.details()
         }
     }
 
-    private func resetDetailSampling(to requested: DetailDemand) {
+    private func resetDetailSampling(to requested: DetailDemand, generation: UInt) {
         demand = requested
+        samplingGeneration = generation
         appUsage = AppUsageSampler()
         cpuRankingSampledAt = nil
         cpuWarmup?.cancel()
@@ -145,14 +161,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func details() {
         let requested = demand
         guard requested != .none else { return }
+        let generation = samplingGeneration
         let hardware = Hardware.read()
-        DispatchQueue.main.async { self.state.hardware = hardware }
+        DispatchQueue.main.async {
+            guard self.panelSessionOpen, self.detailGeneration == generation else { return }
+            self.state.hardware = hardware
+        }
         if requested == .cpu {
             sampleCPURanking()
         } else if requested == .memory {
             let apps = appUsage.read(cpuRanking: false)
             DispatchQueue.main.async {
-                guard self.panel.isVisible, self.state.detailDemand == .memory else { return }
+                guard self.panelSessionOpen, self.detailGeneration == generation else { return }
                 self.state.memoryApps = apps
             }
         }
@@ -164,11 +184,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let previous = cpuRankingSampledAt
         let minimumInterval = cpuWarmup == nil ? cpuRankingInterval : cpuWarmupInterval
         if let previous, now - previous < minimumInterval { return }
+        let generation = samplingGeneration
+        let timestamp = ContinuousClock.now
         let apps = appUsage.read(cpuRanking: true)
         cpuRankingSampledAt = now
         guard previous != nil else {
-            // The first read only establishes the baseline. Keep any previous ranking visible.
-            let warmup = DispatchWorkItem { [weak self] in self?.sampleCPURanking() }
+            // The first read only establishes the baseline.
+            let warmup = DispatchWorkItem { [weak self] in
+                guard let self, self.samplingGeneration == generation else { return }
+                self.sampleCPURanking()
+            }
             cpuWarmup = warmup
             queue.asyncAfter(deadline: .now() + cpuWarmupInterval, execute: warmup)
             return
@@ -176,8 +201,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         cpuWarmup?.cancel()
         cpuWarmup = nil
         DispatchQueue.main.async {
-            guard self.panel.isVisible, self.state.detailDemand == .cpu else { return }
-            self.state.cpuApps = apps
+            guard self.panelSessionOpen, self.detailGeneration == generation else { return }
+            self.state.cpuRankingSnapshot = CPURankingSnapshot(apps: apps, sampledAt: timestamp)
         }
     }
 
@@ -210,7 +235,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Each enabled period starts with a fresh inventory.
         let monitor = UninstallMonitor()
         watcher = monitor
-        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let timer = DispatchSource.makeTimerSource(queue: watcherQueue)
         timer.setEventHandler { [weak self] in self?.scanUninstalls(monitor) }
         timer.schedule(deadline: .now(), repeating: 8, leeway: .milliseconds(150))
         watcherTimer = timer
@@ -227,9 +252,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let fresh = found.filter { !known.contains($0.id) }
                 if !fresh.isEmpty {
                     self.state.reviews.append(contentsOf: fresh)
-                    self.state.result = ""
-                    self.state.page = .residue
-                    self.show()
+                    // The overview and menu-bar tooltip show the pending count.
+                    // Do not interrupt the frontmost app or the tab the user is reading.
                 }
             }
         } catch {
@@ -311,7 +335,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let selected = review.files.filter { state.selection.contains($0) }
         let monitor = watcher ?? UninstallMonitor()
         state.cleaning = true
-        queue.async {
+        watcherQueue.async {
             let handled: Set<Residue>
             let message: String
             do {
