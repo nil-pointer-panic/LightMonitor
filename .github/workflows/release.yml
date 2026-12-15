@@ -94,7 +94,7 @@ jobs:
         if: github.ref == 'refs/heads/preview/native-glass'
         env:
           LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
-        run: xcrun swift scripts/CheckGlassPreview.swift "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
+        run: bash scripts/CheckGlassWithDesktop.sh "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
 
       - name: Upload native preview captures
         if: always() && github.ref == 'refs/heads/preview/native-glass'
@@ -161,7 +161,7 @@ jobs:
           mkdir -p preview-unpacked preview-captures
           ditto -x -k preview-dist/LightMonitor-Glass-Preview-Mac.zip preview-unpacked
           codesign --verify --strict "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
-          xcrun swift scripts/CheckGlassPreview.swift "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
+          bash scripts/CheckGlassWithDesktop.sh "$PWD/preview-unpacked/LightMonitor Glass Preview.app"
       - name: Upload composited macOS 27 captures
         if: always()
         uses: actions/upload-artifact@v5

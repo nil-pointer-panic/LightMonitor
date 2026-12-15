@@ -310,6 +310,9 @@ func check(_ appURL: URL) throws {
     }
     print("Three appearances and transparent corners after footer clicks passed.")
     if let captureDirectory {
+        let transparencyIsReduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        print("NSWorkspace Reduce Transparency during capture: \(transparencyIsReduced)")
+        if transparencyIsReduced { throw CheckFailure("Runner still has Reduce Transparency enabled") }
         let proof = try GlassProof(reopened)
         defer { proof.close() }
         for expectedDark in [true, false] {
