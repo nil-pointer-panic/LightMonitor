@@ -618,7 +618,7 @@ struct MonitorPanel: View {
                 }.font(.caption)
                 HStack {
                     if let snapshot = state.capacitySnapshot {
-                        Text("可用 " + gb(snapshot.usage.free))
+                        Text("可用 " + capacity(snapshot.usage.free))
                         Spacer()
                         Text(snapshot.date.formatted(.dateTime.month().day().hour().minute().second()))
                             .help("上次成功更新容量的时间")
