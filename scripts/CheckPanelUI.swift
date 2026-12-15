@@ -100,17 +100,24 @@ func check(_ appURL: URL) throws {
     let automatic = try reopened.checkCornersAndReadDarkMode()
     let captureDirectory = ProcessInfo.processInfo.environment["LIGHTMONITOR_UI_CAPTURE_DIR"]
         .map { URL(fileURLWithPath: $0, isDirectory: true) }
-    for (index, expectedDark) in [true, false, automatic].enumerated() {
-        reopened.click(x: reopened.frame.width - 30, y: 19)
+    if let captureDirectory {
+        // Capture the normal panel before footer clicks can show an update notice.
+        for (index, expectedDark) in [true, false, automatic].enumerated() {
+            reopened.click(x: reopened.frame.width - 30, y: 22)
+            let name = expectedDark ? "LightMonitor-Dark.png" : "LightMonitor-Light.png"
+            let target = index < 2 ? captureDirectory.appendingPathComponent(name) : nil
+            guard try reopened.checkCornersAndReadDarkMode(saveTo: target) == expectedDark else {
+                throw CheckFailure("Appearance mismatch in the preview image")
+            }
+        }
+    }
+    for expectedDark in [true, false, automatic] {
+        reopened.click(x: reopened.frame.width - 30, y: 22)
         for x in [48, reopened.frame.width - 95] as [CGFloat] {
             reopened.click(x: x, y: reopened.frame.height - 17)
             guard try reopened.checkCornersAndReadDarkMode() == expectedDark else {
                 throw CheckFailure("Appearance mismatch after theme and footer clicks")
             }
-        }
-        if index < 2, let captureDirectory {
-            let name = expectedDark ? "LightMonitor-Dark.png" : "LightMonitor-Light.png"
-            _ = try reopened.checkCornersAndReadDarkMode(saveTo: captureDirectory.appendingPathComponent(name))
         }
     }
 }

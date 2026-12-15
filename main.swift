@@ -214,12 +214,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let usage = latestCPU, pressure = latestPressure
         DispatchQueue.main.async {
-            if networkDue {
-                self.state.history.append(rate)
-                if self.state.history.count > 30 { self.state.history.removeFirst() }
-            }
-            if self.state.pressure != pressure { self.state.pressure = pressure }
-            self.showStatus(rate: self.state.rate, cpu: usage, pressure: pressure)
+            self.state.overview.update(cpu: usage, pressure: pressure, networkDue: networkDue, rate: rate)
+            self.showStatus(rate: self.state.overview.sample.rate, cpu: usage, pressure: pressure)
         }
         if metricsDue && detailsOpen { details() }
     }
