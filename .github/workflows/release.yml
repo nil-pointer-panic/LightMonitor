@@ -76,13 +76,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
-      - name: Verify the unpacked universal trial in the menu bar
+      - name: Package and verify the universal preview bundle
         if: github.ref == 'refs/heads/preview/compact-monitor'
-        env:
-          LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
-        run: |
-          bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" universal
-          xcrun swift scripts/CheckPanelUI.swift "$PWD/preview-unpacked/LightMonitor Compact Preview.app"
+        run: bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" universal
 
       - name: Upload universal trial ZIP
         if: github.ref == 'refs/heads/preview/compact-monitor'
@@ -94,13 +90,19 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-      - name: Upload native preview captures
+      - name: Exercise the unpacked universal trial
         if: github.ref == 'refs/heads/preview/compact-monitor'
+        env:
+          LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
+        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/preview-unpacked/LightMonitor Compact Preview.app"
+
+      - name: Upload native preview captures
+        if: always() && github.ref == 'refs/heads/preview/compact-monitor'
         uses: actions/upload-artifact@v5
         with:
           name: lightmonitor-compact-preview-screenshots
           path: preview-captures/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Upload build artifact
@@ -154,11 +156,12 @@ jobs:
           bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" native
           xcrun swift scripts/CheckPanelUI.swift "$PWD/preview-unpacked/LightMonitor Compact Preview.app"
       - name: Upload native macOS 27 captures
+        if: always()
         uses: actions/upload-artifact@v5
         with:
           name: lightmonitor-compact-macos27-screenshots
           path: preview-captures/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
   release:
