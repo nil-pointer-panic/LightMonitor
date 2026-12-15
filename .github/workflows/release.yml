@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, preview/compact-monitor]
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ jobs:
   build:
     name: Build macOS Universal
     if: >-
-      github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/preview/compact-monitor' || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
+      github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
     outputs:
       version: ${{ steps.package.outputs.version }}
     runs-on: macos-26
@@ -76,37 +76,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
-      - name: Package and verify the universal preview bundle
-        if: github.ref == 'refs/heads/preview/compact-monitor'
-        run: bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" universal
-
-      - name: Upload universal trial ZIP
-        if: github.ref == 'refs/heads/preview/compact-monitor'
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-compact-preview-universal
-          path: preview-dist/LightMonitor-Compact-Preview-Mac.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-      - name: Exercise the unpacked universal trial
-        if: github.ref == 'refs/heads/preview/compact-monitor'
-        env:
-          LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
-        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/preview-unpacked/LightMonitor Compact Preview.app"
-
-      - name: Upload native preview captures
-        if: always() && github.ref == 'refs/heads/preview/compact-monitor'
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-compact-preview-screenshots
-          path: preview-captures/*.png
-          if-no-files-found: warn
-          retention-days: 7
-
       - name: Upload build artifact
-        if: github.ref != 'refs/heads/preview/compact-monitor'
         uses: actions/upload-artifact@v5
         with:
           name: macos-universal
@@ -117,7 +87,7 @@ jobs:
 
   check-frosted-panel:
     name: Check macOS 15 frosted panel
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/preview/compact-monitor'
+    if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -125,44 +95,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./build.sh
-      - if: github.event_name == 'pull_request'
-        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
-      - name: Verify the unpacked trial on macOS 15
-        if: github.ref == 'refs/heads/preview/compact-monitor'
-        run: |
-          bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" native
-          xcrun swift scripts/CheckPanelUI.swift "$PWD/preview-unpacked/LightMonitor Compact Preview.app"
-
-
-  check-xcode-27-preview:
-    name: Check the compact preview on macOS 27
-    if: github.ref == 'refs/heads/preview/compact-monitor'
-    runs-on: xcode-27
-    continue-on-error: true
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Confirm the SDK and build
-        run: |
-          sw_vers -productVersion
-          xcrun --sdk macosx --show-sdk-version
-          ./build.sh
-      - name: Verify the unpacked trial on macOS 27
-        env:
-          LIGHTMONITOR_UI_CAPTURE_DIR: ${{ github.workspace }}/preview-captures
-        run: |
-          bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" native
-          xcrun swift scripts/CheckPanelUI.swift "$PWD/preview-unpacked/LightMonitor Compact Preview.app"
-      - name: Upload native macOS 27 captures
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-compact-macos27-screenshots
-          path: preview-captures/*.png
-          if-no-files-found: warn
-          retention-days: 7
+      - run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
   release:
     name: Publish GitHub Release

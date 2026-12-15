@@ -187,6 +187,9 @@ func check(_ appURL: URL) throws {
         _ = try openPanel(appURL, pid: pid)
     }
     if reopened == nil {
+        guard ProcessInfo.processInfo.environment["LIGHTMONITOR_UI_ALLOW_ESCAPE_REOPEN"] == "1" else {
+            throw CheckFailure("Could not verify the status-item close and reopen action")
+        }
         let focused = try openPanel(appURL, pid: pid)
         focused.click(x: 30, y: 22)
         focused.escape()
