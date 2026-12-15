@@ -138,64 +138,72 @@ func openPanel(_ appURL: URL, pid: pid_t) throws -> VisiblePanel {
     }
 }
 
-final class GlassBackdrop: NSView {
-    var warm = false { didSet { needsDisplay = true } }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let a = warm ? NSColor(srgbRed: 0.76, green: 0.33, blue: 0.21, alpha: 1)
-                     : NSColor(srgbRed: 0.22, green: 0.52, blue: 0.77, alpha: 1)
-        let b = warm ? NSColor(srgbRed: 0.67, green: 0.58, blue: 0.26, alpha: 1)
-                     : NSColor(srgbRed: 0.53, green: 0.43, blue: 0.72, alpha: 1)
-        NSGradient(starting: a, ending: b)?.draw(in: bounds, angle: 12)
-        // Broad bands make desktop bleed-through visible around the pane.
-        NSColor(white: 1, alpha: 0.20).setFill()
-        let step: CGFloat = 90
-        for x in stride(from: -bounds.height, to: bounds.width, by: step) {
-            let band = NSBezierPath()
-            band.move(to: NSPoint(x: x, y: 0))
-            band.line(to: NSPoint(x: x + 29, y: 0))
-            band.line(to: NSPoint(x: x + 149, y: bounds.height))
-            band.line(to: NSPoint(x: x + 120, y: bounds.height))
-            band.close()
-            band.fill()
-        }
-    }
-}
-
 final class GlassProof {
-    let window: NSPanel
-    let backdrop: GlassBackdrop
+    let screen: NSScreen
+    let workspace = NSWorkspace.shared
+    let original: URL?
+    let originalOptions: [NSWorkspace.DesktopImageOptionKey: Any]
+    let directory: URL
+    let coolURL: URL
+    let warmURL: URL
     let panelFrame: CGRect
     let crop: CGRect
 
     init(_ panel: VisiblePanel) throws {
         guard let primary = NSScreen.screens.first else { throw CheckFailure("No screen for the glass fixture") }
-        let display = CGRect(origin: .zero, size: primary.frame.size)
+        screen = primary
+        original = workspace.desktopImageURL(for: primary)
+        originalOptions = workspace.desktopImageOptions(for: primary) ?? [:]
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        coolURL = directory.appendingPathComponent("Backdrop-Cool.png")
+        warmURL = directory.appendingPathComponent("Backdrop-Warm.png")
         panelFrame = panel.frame
+        let display = CGRect(origin: .zero, size: primary.frame.size)
         crop = panel.frame.insetBy(dx: -12, dy: -12).intersection(display).integral
         guard crop.width >= panel.frame.width, crop.height >= panel.frame.height else {
             throw CheckFailure("Panel extends outside the test capture")
         }
-        let frame = CGRect(x: primary.frame.minX + crop.minX, y: primary.frame.maxY - crop.maxY,
-                           width: crop.width, height: crop.height)
-        window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                         backing: .buffered, defer: false)
-        backdrop = GlassBackdrop(frame: CGRect(origin: .zero, size: frame.size))
-        window.contentView = backdrop
-        window.level = .floating
-        window.ignoresMouseEvents = true
-        window.hidesOnDeactivate = false
-        window.isReleasedWhenClosed = false
-        window.orderFrontRegardless()
+        try Self.drawBackdrop(at: coolURL, size: primary.frame.size, warm: false)
+        try Self.drawBackdrop(at: warmURL, size: primary.frame.size, warm: true)
     }
 
-    func close() { window.close() }
+    private static func drawBackdrop(at url: URL, size: CGSize, warm: Bool) throws {
+        let image = NSImage(size: size, flipped: false) { rect in
+            let a = warm ? NSColor(srgbRed: 0.75, green: 0.34, blue: 0.21, alpha: 1)
+                         : NSColor(srgbRed: 0.23, green: 0.52, blue: 0.79, alpha: 1)
+            let b = warm ? NSColor(srgbRed: 0.71, green: 0.51, blue: 0.24, alpha: 1)
+                         : NSColor(srgbRed: 0.54, green: 0.38, blue: 0.74, alpha: 1)
+            NSGradient(starting: a, ending: b)?.draw(in: rect, angle: 5)
+            NSColor(white: 1, alpha: 0.18).setFill()
+            for x in stride(from: -rect.height, to: rect.width, by: 140) {
+                let band = NSBezierPath()
+                band.move(to: NSPoint(x: x, y: 0))
+                band.line(to: NSPoint(x: x + 38, y: 0))
+                band.line(to: NSPoint(x: x + 198, y: rect.height))
+                band.line(to: NSPoint(x: x + 160, y: rect.height))
+                band.close()
+                band.fill()
+            }
+            return true
+        }
+        guard let data = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: data),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw CheckFailure("Could not draw the desktop fixture")
+        }
+        try png.write(to: url)
+    }
+
+    func close() {
+        if let original { try? workspace.setDesktopImageURL(original, for: screen, options: originalOptions) }
+        try? FileManager.default.removeItem(at: directory)
+    }
 
     func capture(_ url: URL, warm: Bool) throws -> NSBitmapImageRep {
-        backdrop.warm = warm
-        backdrop.displayIfNeeded()
-        window.displayIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.65))
+        try workspace.setDesktopImageURL(warm ? warmURL : coolURL, for: screen,
+                                         options: [.imageScaling: NSImageScaling.scaleAxesIndependently.rawValue])
+        RunLoop.current.run(until: Date().addingTimeInterval(1.6))
         let rect = [crop.minX, crop.minY, crop.width, crop.height].map { String(Int($0)) }.joined(separator: ",")
         try run("/usr/sbin/screencapture", ["-x", "-R", rect, url.path])
         guard let image = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
@@ -234,9 +242,6 @@ final class GlassProof {
 }
 
 func check(_ appURL: URL) throws {
-    // Test-only AppKit backdrop. LightMonitor itself is not instrumented.
-    _ = NSApplication.shared
-    NSApp.setActivationPolicy(.accessory)
     try run("/usr/bin/open", [appURL.path])
     let app = try waitFor("LightMonitor to launch") {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == appURL && $0.isFinishedLaunching }
@@ -249,8 +254,7 @@ func check(_ appURL: URL) throws {
     let captureDirectory = ProcessInfo.processInfo.environment["LIGHTMONITOR_UI_CAPTURE_DIR"]
         .map { URL(fileURLWithPath: $0, isDirectory: true) }
     if let captureDirectory {
-        let proof = try GlassProof(panel)
-        defer { proof.close() }
+        // Prove standard controls and render before touching the test desktop.
         for (index, expectedDark) in [true, false, automatic].enumerated() {
             panel.click(x: panel.frame.width - 30, y: 19)
             let name = expectedDark ? "LightMonitor-Dark.png" : "LightMonitor-Light.png"
@@ -258,7 +262,6 @@ func check(_ appURL: URL) throws {
             guard try panel.checkCornersAndReadDarkMode(saveTo: target) == expectedDark else {
                 throw CheckFailure("Appearance mismatch in the preview image")
             }
-            if index < 2 { try proof.check(mode: expectedDark ? "Dark" : "Light", directory: captureDirectory) }
         }
     }
 
@@ -306,6 +309,14 @@ func check(_ appURL: URL) throws {
         }
     }
     print("Three appearances and transparent corners after footer clicks passed.")
+    if let captureDirectory {
+        let proof = try GlassProof(reopened)
+        defer { proof.close() }
+        for expectedDark in [true, false] {
+            reopened.click(x: reopened.frame.width - 30, y: 19)
+            try proof.check(mode: expectedDark ? "Dark" : "Light", directory: captureDirectory)
+        }
+    }
 }
 
 do {
