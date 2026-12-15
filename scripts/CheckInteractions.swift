@@ -262,7 +262,11 @@ func startScrollFixture(in directory: URL) throws -> [Process] {
 }
 
 func check(_ appURL: URL) throws {
-    let verifyScroll = ProcessInfo.processInfo.environment["LIGHTMONITOR_TEST_SCROLL"] == "1"
+    let environment = ProcessInfo.processInfo.environment
+    let verifyScroll = environment["LIGHTMONITOR_TEST_SCROLL"] == "1"
+    guard !verifyScroll || environment["GITHUB_ACTIONS"] == "true" else {
+        throw CheckFailure("The scroll/clipboard fixture is only for disposable CI runners")
+    }
     let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let workers = verifyScroll ? try startScrollFixture(in: fixture) : []
     defer {

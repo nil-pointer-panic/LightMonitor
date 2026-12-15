@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, preview/monitor-interactions]
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ jobs:
   build:
     name: Build macOS Universal
     if: >-
-      github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/preview/monitor-interactions' || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
+      github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
     outputs:
       version: ${{ steps.package.outputs.version }}
     runs-on: macos-26
@@ -76,29 +76,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
-      - name: Package and verify the universal preview bundle
-        if: github.ref == 'refs/heads/preview/monitor-interactions'
-        run: bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" universal
-
-      - name: Upload universal trial ZIP
-        if: github.ref == 'refs/heads/preview/monitor-interactions'
-        uses: actions/upload-artifact@v5
-        with:
-          name: lightmonitor-interactions-preview-universal
-          path: preview-dist/LightMonitor-Interactions-Preview-Mac.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-      - name: Exercise the unpacked universal trial
-        if: github.ref == 'refs/heads/preview/monitor-interactions'
-        env:
-          LIGHTMONITOR_TEST_SCROLL: "1"
-        run: xcrun swift scripts/CheckInteractions.swift "$PWD/preview-unpacked/LightMonitor Interactions Preview.app"
-
-
       - name: Upload build artifact
-        if: github.ref != 'refs/heads/preview/monitor-interactions'
         uses: actions/upload-artifact@v5
         with:
           name: macos-universal
@@ -109,7 +87,7 @@ jobs:
 
   check-frosted-panel:
     name: Check macOS 15 frosted panel
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/preview/monitor-interactions'
+    if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -117,43 +95,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./build.sh
-      - if: github.event_name == 'pull_request'
-        run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
-      - name: Verify the unpacked trial on macOS 15
-        if: github.ref == 'refs/heads/preview/monitor-interactions'
-        run: |
-          bash scripts/PreparePreviewCI.sh "$PWD/build/LightMonitor.app" native
-          xcrun swift scripts/CheckInteractions.swift "$PWD/preview-unpacked/LightMonitor Interactions Preview.app"
-
-
-  check-xcode-27-preview:
-    name: Check the same universal interactions preview on macOS 27
-    needs: build
-    if: always() && !cancelled() && github.ref == 'refs/heads/preview/monitor-interactions'
-    runs-on: xcode-27
-    continue-on-error: true
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Download the verified universal preview
-        uses: actions/download-artifact@v5
-        with:
-          name: lightmonitor-interactions-preview-universal
-          path: preview-dist
-      - name: Exercise the same universal app and check scroll and row actions on macOS 27
-        env:
-          LIGHTMONITOR_TEST_SCROLL: "1"
-        run: |
-          set -euo pipefail
-          sw_vers -productVersion
-          xcrun --sdk macosx --show-sdk-version
-          shasum -a 256 preview-dist/LightMonitor-Interactions-Preview-Mac.zip
-          mkdir -p preview-unpacked preview-captures
-          ditto -x -k preview-dist/LightMonitor-Interactions-Preview-Mac.zip preview-unpacked
-          codesign --verify --strict "$PWD/preview-unpacked/LightMonitor Interactions Preview.app"
-          xcrun swift scripts/CheckInteractions.swift "$PWD/preview-unpacked/LightMonitor Interactions Preview.app"
+      - run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
   release:
     name: Publish GitHub Release
