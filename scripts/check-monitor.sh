@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd -- "$(dirname "$0")/.."
-target="arm64-apple-macos14.0"
+target="arm64-apple-macos$(plutil -extract LSMinimumSystemVersion raw -o - Info.plist)"
 mkdir -p work/checks
 xcrun clang -target "$target" -c Metrics.c -o work/checks/Metrics.o
 xcrun swiftc -target "$target" -module-cache-path work/checks/cache -import-objc-header Metrics.h -framework IOKit \

@@ -8,20 +8,14 @@ if (( $# > 1 )) || [[ "$destination" != *.app ]]; then
 fi
 
 # Apple M 系列。固定目标架构，避免受启动终端的架构影响。
-target="arm64-apple-macos14.0"
+target="arm64-apple-macos$(plutil -extract LSMinimumSystemVersion raw -o - Info.plist)"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/lightmonitor.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$destination/Contents/MacOS"
 
-sdk_version=$(xcrun --sdk macosx --show-sdk-version)
-swift_flags=()
-if [[ ${sdk_version%%.*} -ge 26 ]]; then
-    swift_flags+=(-D LIGHTMONITOR_LIQUID_GLASS)
-fi
-
 xcrun clang -target "$target" -O2 -c Metrics.c -o "$scratch/Metrics.o"
-xcrun swiftc -O "${swift_flags[@]}" -target "$target" -module-cache-path "$scratch/cache" \
+xcrun swiftc -O -target "$target" -module-cache-path "$scratch/cache" \
     -import-objc-header Metrics.h -framework IOKit -framework CoreFoundation \
     Sampling.swift AppTraffic.swift PanelLayout.swift MenuSpeed.swift Disk.swift Uninstall.swift UpdateSignature.swift \
     UpdateInstaller.swift Updates.swift PanelAppearance.swift PanelExtras.swift Panel.swift \

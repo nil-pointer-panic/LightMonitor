@@ -294,16 +294,9 @@ private struct TrendChart: View {
     }
 }
 
-// Use the same outline for the SwiftUI material, AppKit blur and mouse events.
+// Use the same outline for Liquid Glass and the AppKit window.
 let monitorPanelCornerRadius: CGFloat = 13
 let monitorPanelShape = RoundedRectangle(cornerRadius: monitorPanelCornerRadius, style: .continuous)
-
-var supportsLiquidGlassPanel: Bool {
-#if LIGHTMONITOR_LIQUID_GLASS
-    if #available(macOS 26.0, *) { return true }
-#endif
-    return false
-}
 
 struct PanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -328,11 +321,7 @@ struct PanelContent: View {
             monitorPanelShape.fill(palette.surface)
         } else {
             // Let the system control glass tint and contrast without a fixed color wash.
-#if LIGHTMONITOR_LIQUID_GLASS
-            if #available(macOS 26.0, *) {
-                Color.clear.glassEffect(.regular, in: monitorPanelShape)
-            }
-#endif
+            Color.clear.glassEffect(.regular, in: monitorPanelShape)
         }
     }
 }

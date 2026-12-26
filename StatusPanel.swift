@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// Own the window outline here. Every content layer, including legacy blur, is inside it.
+// Clip the hosting view and its glass material to the same window outline.
 private final class PanelSurfaceView: NSView {
     init(frame: NSRect, content: PanelContent) {
         super.init(frame: frame)
@@ -11,16 +11,6 @@ private final class PanelSurfaceView: NSView {
         layer?.masksToBounds = true
         // The window server skips fully transparent pixels when routing mouse events.
         layer?.backgroundColor = CGColor(gray: 0.5, alpha: 0.025)
-
-        if !supportsLiquidGlassPanel {
-            let blur = NSVisualEffectView(frame: bounds)
-            blur.autoresizingMask = [.width, .height]
-            blur.material = .popover
-            blur.blendingMode = .behindWindow
-            blur.state = .active
-            blur.setAccessibilityElement(false)
-            addSubview(blur)
-        }
 
         let host = NSHostingView(rootView: content)
         host.sizingOptions = []

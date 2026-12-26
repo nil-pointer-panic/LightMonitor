@@ -4,7 +4,7 @@
 
 ## 项目约定
 
-- 项目是 macOS 菜单栏监控工具，使用 Swift、SwiftUI、AppKit 和 C，最低支持 macOS 14，仅支持 Apple M 系列芯片（`arm64`）。本地调试、测试和发布只构建 `arm64`。
+- 项目是 macOS 菜单栏监控工具，使用 Swift、SwiftUI、AppKit 和 C，最低支持 macOS 26.0（Tahoe），使用系统原生 Liquid Glass，仅支持 Apple M 系列芯片（`arm64`）。本地调试、测试和发布只构建 `arm64`。
 - 保持轻量：优先使用系统原生 API，不无故增加第三方依赖、常驻线程、轮询任务或采样开销。
 - 遵循现有代码结构，尽量最小化改动，不进行与任务无关的重构。
 - UI 跟随 macOS 系统浅色、深色及自动外观；修改界面时同时检查两种配色及文字可读性。
@@ -26,7 +26,7 @@
 - [ ] 更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 `1.0.2` → `1.0.3`）。
 - [ ] 递增 `Info.plist` 的 `CFBundleVersion`（构建号，例如 `3` → `4`）。
 - [ ] 检查并更新 `README.md` 中的版本下载地址、发布说明链接及显式版本号示例。使用 `/releases/latest` 的固定入口无需随版本改写；如有指向具体版本的下载地址，必须更新为目标版本，避免遗留旧链接。
-- [ ] 整理本次 Release 更新说明，确保用户可见的功能及修复有记录。
+- [ ] 在 `docs/releases/X.Y.Z.md` 整理本次 Release 更新说明，包含用户可见的功能、修复、系统要求和安装提示。
 - [ ] 确认版本号、Git Tag（`vX.Y.Z`）和发布包名（`LightMonitor-X.Y.Z-macOS-arm64.zip`）完全一致，且目标 Tag / Release 不与已有版本冲突。
 - [ ] 确认 PR 的 GitHub Actions 构建成功，可执行文件的架构列表只有 `arm64`，签名校验通过。
 - [ ] 正式更新包必须具有 Ed25519 签名（`.zip.sig`），应用内置的 `UpdatePublicKey.txt` 必须与发布私钥匹配；不得在仓库中提交私钥，不得绕过签名校验。
