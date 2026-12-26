@@ -13,7 +13,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let queue = DispatchQueue(label: "local.lightmonitor.sampling", qos: .utility)
     private let diskQueue = DispatchQueue(label: "local.lightmonitor.disk", qos: .utility)
     private var watcher: UninstallMonitor?
-    private var watcherTimer: DispatchSourceTimer?
+    private var directoryWatcher: ApplicationWatcher?
     private var timer: DispatchSourceTimer?
     private var backgroundMetrics: DispatchSourceTimer?
     private var capacityTimer: DispatchSourceTimer?
@@ -200,29 +200,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func configureWatcher(enabled: Bool) {
-        watcherTimer?.cancel()
-        watcherTimer = nil
+        if let old = directoryWatcher { queue.async { old.stop() } }
+        directoryWatcher = nil
         watcher = nil
         state.watcherEnabled = enabled
         state.watcherReadFailed = false
         guard enabled else { return }
 
-        // Each enabled period starts with a fresh inventory.
         let monitor = UninstallMonitor()
         watcher = monitor
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.setEventHandler { [weak self] in self?.scanUninstalls(monitor) }
-        timer.schedule(deadline: .now(), repeating: 8, leeway: .milliseconds(150))
-        watcherTimer = timer
-        timer.resume()
-    }
-
-    private func scanUninstalls(_ monitor: UninstallMonitor) {
-        do {
-            let found = try monitor.scan(now: ProcessInfo.processInfo.systemUptime)
+        let observer = ApplicationWatcher(monitor: monitor, queue: queue) { [weak self] found, failed in
             DispatchQueue.main.async {
-                guard self.watcher === monitor else { return }
-                if self.state.watcherReadFailed { self.state.watcherReadFailed = false }
+                guard let self, self.watcher === monitor else { return }
+                self.state.watcherReadFailed = failed
                 let known = Set(self.state.reviews.map(\.id))
                 let fresh = found.filter { !known.contains($0.id) }
                 if !fresh.isEmpty {
@@ -232,12 +222,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.show()
                 }
             }
-        } catch {
-            DispatchQueue.main.async {
-                guard self.watcher === monitor else { return }
-                self.state.watcherReadFailed = true
-            }
         }
+        directoryWatcher = observer
+        queue.async { observer.start() }
     }
 
     // All capacity state and its one-shot wall-clock timer are confined to the main thread.
