@@ -54,7 +54,7 @@ struct VisiblePanel {
         Thread.sleep(forTimeInterval: 0.4)
     }
 
-    func checkCornersAndReadDarkMode() throws -> Bool {
+    func checkCornersAndReadColors() throws -> (surface: CGFloat, memoryTab: CGFloat) {
         let png = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: png) }
         try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(id), png.path])
@@ -69,10 +69,16 @@ struct VisiblePanel {
                 }
             }
         }
-        guard let color = image.colorAt(x: w / 2, y: h - 40)?.usingColorSpace(.sRGB) else {
-            throw CheckFailure("Could not read panel surface color")
+        func green(x: CGFloat, y: CGFloat) throws -> CGFloat {
+            let px = Int(x * CGFloat(w) / frame.width)
+            let py = Int(y * CGFloat(h) / frame.height)
+            guard let color = image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else {
+                throw CheckFailure("Could not read panel color at (\(x), \(y))")
+            }
+            return color.greenComponent
         }
-        return color.greenComponent < 0.5
+        // Empty header space and the left padding inside the memory segment.
+        return try (green(x: frame.width / 2, y: 19), green(x: 64, y: 266))
     }
 }
 
@@ -86,27 +92,30 @@ func check(_ appURL: URL) throws {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == appURL && $0.isFinishedLaunching }
     }
     defer { app.terminate() }
-    // A new status item can finish launching before it has a screen to anchor to.
-    var nextReopen = Date.distantPast
-    let panel = try waitFor("monitor panel") {
-        if let panel = VisiblePanel.find(pid: app.processIdentifier) { return panel }
-        if Date() >= nextReopen {
-            try? run("/usr/bin/open", [appURL.path])
-            nextReopen = Date().addingTimeInterval(1)
-        }
-        return nil
-    }
+    // One reopen must suffice even when the menu bar is still laying out the item.
+    try run("/usr/bin/open", [appURL.path])
+    let panel = try waitFor("monitor panel after a single reopen") { VisiblePanel.find(pid: app.processIdentifier) }
     print("Panel frame: \(panel.frame)")
     panel.click(x: panel.frame.width / 2, y: -18)
     _ = try waitFor("menu-bar click to close the panel") { VisiblePanel.find(pid: app.processIdentifier) == nil ? true : nil }
     panel.click(x: panel.frame.width / 2, y: -18)
     let reopened = try waitFor("menu-bar click to reopen the panel") { VisiblePanel.find(pid: app.processIdentifier) }
-    let automatic = try reopened.checkCornersAndReadDarkMode()
+    let initial = try reopened.checkCornersAndReadColors()
+    reopened.click(x: reopened.frame.width * 3 / 8, y: 84)
+    let selected = try reopened.checkCornersAndReadColors()
+    guard abs(initial.memoryTab - selected.memoryTab) > 0.35 else {
+        throw CheckFailure("The first click did not switch from CPU to memory")
+    }
+    print("Header green channel before and after first selection: \(initial.surface), \(selected.surface)")
+    guard abs(initial.surface - selected.surface) < 0.02 else {
+        throw CheckFailure("Glass tint changed after the first selection")
+    }
+    let automatic = initial.surface < 0.5
     for expectedDark in [true, false, automatic] {
         reopened.click(x: reopened.frame.width - 30, y: 19)
         for x in [48, reopened.frame.width - 95] as [CGFloat] {
             reopened.click(x: x, y: reopened.frame.height - 17)
-            guard try reopened.checkCornersAndReadDarkMode() == expectedDark else {
+            guard try (reopened.checkCornersAndReadColors().surface < 0.5) == expectedDark else {
                 throw CheckFailure("Appearance mismatch after theme and footer clicks")
             }
         }
@@ -116,7 +125,7 @@ func check(_ appURL: URL) throws {
 do {
     guard CommandLine.arguments.count == 2 else { throw CheckFailure("Expected path to built app") }
     try check(URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL)
-    print("Menu-bar reopen, three appearances and transparent corners after footer clicks passed.")
+    print("Menu-bar reopen, first-click glass tint, three appearances and transparent corners passed.")
 } catch {
     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
     exit(1)

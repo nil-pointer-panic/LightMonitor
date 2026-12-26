@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 private final class PressureDot: NSView {
@@ -33,6 +34,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let state = PanelState()
     private var bar: NSStatusItem!
     private lazy var panel = StatusPanel(state: state)
+    private var pendingOpen: AnyCancellable?
     private let dot = PressureDot()
     private let queue = DispatchQueue(label: "local.lightmonitor.sampling", qos: .utility)
     private let diskQueue = DispatchQueue(label: "local.lightmonitor.disk", qos: .utility)
@@ -154,17 +156,30 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func show() {
-        guard !panel.isVisible, let button = bar.button, button.window?.screen != nil else { return }
+        pendingOpen = nil
+        guard !panel.isVisible, let button = bar.button, let window = button.window else { return }
         state.metrics = snapshot
         state.history = history
+        guard panel.present(at: button) else {
+            // Only wait for placement on an early reopen. Coalesce the initial
+            // move/resize sequence and stop observing before the panel is shown.
+            let center = NotificationCenter.default
+            pendingOpen = center.publisher(for: NSWindow.didMoveNotification, object: window)
+                .merge(with: center.publisher(for: NSWindow.didResizeNotification, object: window))
+                .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
+                .first()
+                .sink { [weak self] _ in self?.show() }
+            return
+        }
         let requested = state.detailDemand
         queue.async {
             self.resetDetailSampling(to: requested)
             self.detailsOpen = true
             self.updateTimers()
         }
-        panel.present(at: button)
     }
+
+    func applicationDidResignActive(_ notification: Notification) { pendingOpen = nil }
 
     func windowWillClose(_ notification: Notification) {
         queue.async {

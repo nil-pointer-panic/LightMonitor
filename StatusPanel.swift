@@ -34,7 +34,7 @@ final class StatusPanel: NSPanel {
 
     init(state: PanelState) {
         super.init(contentRect: NSRect(origin: .zero, size: Self.preferredSize),
-                   styleMask: [.borderless], backing: .buffered, defer: false)
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let preference = PanelAppearancePreference { [weak self] in self?.appearance = $0 }
         contentView = PanelSurfaceView(frame: NSRect(origin: .zero, size: Self.preferredSize),
                                        content: PanelContent(state: state, appearancePreference: preference))
@@ -50,13 +50,12 @@ final class StatusPanel: NSPanel {
         collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary]
     }
 
-    func present(at button: NSStatusBarButton) {
-        guard let window = button.window, window.screen != nil else { return }
+    func present(at button: NSStatusBarButton) -> Bool {
+        guard let target = Self.placement(at: button) else { return false }
         anchorButton = button
-        reposition()
-        // A menu-bar click can leave the previous app active. Request focus
-        // only after this explicit click, not during startup or sampling.
-        NSApp.activate()
+        applyPlacement(target)
+        // Take key focus directly. Waiting for app activation can leave the
+        // glass inactive until the first click inside the panel.
         makeKeyAndOrderFront(nil)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationDeactivated),
                                                name: NSApplication.didResignActiveNotification, object: NSApp)
@@ -75,19 +74,31 @@ final class StatusPanel: NSPanel {
             let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
             if !anchor.contains(NSEvent.mouseLocation) { self.close() }
         }
+        return true
     }
 
-    @objc private func reposition() {
-        guard let button = anchorButton, let window = button.window, let screen = window.screen else { return }
+    private static func placement(at button: NSStatusBarButton) -> NSRect? {
+        guard let window = button.window, let screen = window.screen else { return nil }
         let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        // AppKit can assign a screen before the status item has a real frame.
+        guard !window.frame.isEmpty, !anchor.isEmpty else { return nil }
         let margin: CGFloat = 4
         let visible = screen.visibleFrame
         let top = min(anchor.minY, visible.maxY) - margin
         var size = Self.preferredSize
-        size.height = min(size.height, max(1, top - visible.minY - margin))
+        size.height = min(size.height, top - visible.minY - margin)
+        guard size.height > 0 else { return nil }
         let x = min(max(anchor.midX - size.width / 2, visible.minX + margin),
                     visible.maxX - margin - size.width)
-        let panelFrame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        return NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+    }
+
+    @objc private func reposition() {
+        guard let button = anchorButton, let target = Self.placement(at: button) else { return }
+        applyPlacement(target)
+    }
+
+    private func applyPlacement(_ panelFrame: NSRect) {
         if frame != panelFrame {
             setFrame(panelFrame, display: true)
             invalidateShadow()
