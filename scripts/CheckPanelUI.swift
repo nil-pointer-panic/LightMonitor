@@ -92,16 +92,9 @@ func check(_ appURL: URL) throws {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == appURL && $0.isFinishedLaunching }
     }
     defer { app.terminate() }
-    // A new status item can finish launching before it has a screen to anchor to.
-    var nextReopen = Date.distantPast
-    let panel = try waitFor("monitor panel") {
-        if let panel = VisiblePanel.find(pid: app.processIdentifier) { return panel }
-        if Date() >= nextReopen {
-            try? run("/usr/bin/open", [appURL.path])
-            nextReopen = Date().addingTimeInterval(1)
-        }
-        return nil
-    }
+    // One reopen must suffice even when the menu bar is still laying out the item.
+    try run("/usr/bin/open", [appURL.path])
+    let panel = try waitFor("monitor panel after a single reopen") { VisiblePanel.find(pid: app.processIdentifier) }
     print("Panel frame: \(panel.frame)")
     panel.click(x: panel.frame.width / 2, y: -18)
     _ = try waitFor("menu-bar click to close the panel") { VisiblePanel.find(pid: app.processIdentifier) == nil ? true : nil }
