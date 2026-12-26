@@ -354,6 +354,8 @@ struct PanelContent: View {
 }
 
 struct MonitorPanel: View {
+    private static let buildSuffix = (Bundle.main.object(forInfoDictionaryKey: "LightMonitorBuildLabel") as? String)
+        .map { "（\($0)）" } ?? ""
     @Environment(\.colorScheme) private var colorScheme
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @StateObject private var updater = UpdateChecker()
@@ -444,7 +446,7 @@ struct MonitorPanel: View {
                     .font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 if let version = updater.installedVersionText {
-                    Text(verbatim: version)
+                    Text(verbatim: version + Self.buildSuffix)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.quiet)
                         .lineLimit(1)
