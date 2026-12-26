@@ -38,6 +38,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let dot = PressureDot()
     private let queue = DispatchQueue(label: "local.lightmonitor.sampling", qos: .utility)
     private let diskQueue = DispatchQueue(label: "local.lightmonitor.disk", qos: .utility)
+    // Metadata and file operations must never delay the regular sampling tick.
+    private let uninstallQueue = DispatchQueue(label: "local.lightmonitor.uninstall", qos: .utility)
     private var watcher: UninstallMonitor?
     private var directoryWatcher: ApplicationWatcher?
     private var drawn: MenuReadings?
@@ -299,7 +301,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func configureWatcher(enabled: Bool) {
-        if let old = directoryWatcher { queue.async { old.stop() } }
+        if let old = directoryWatcher { uninstallQueue.async { old.stop() } }
         directoryWatcher = nil
         watcher = nil
         state.watcherEnabled = enabled
@@ -308,22 +310,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let monitor = UninstallMonitor()
         watcher = monitor
-        let observer = ApplicationWatcher(monitor: monitor, queue: queue) { [weak self] found, failed in
+        let observer = ApplicationWatcher(monitor: monitor, queue: uninstallQueue) { [weak self] found, failed in
+            let installed = monitor.installedIdentifiers
             DispatchQueue.main.async {
                 guard let self, self.watcher === monitor else { return }
                 self.state.watcherReadFailed = failed
-                let known = Set(self.state.reviews.map(\.id))
-                let fresh = found.filter { !known.contains($0.id) }
-                if !fresh.isEmpty {
-                    self.state.reviews.append(contentsOf: fresh)
-                    self.state.result = ""
+                self.state.updateReviews(found, installed: installed)
+                if !found.isEmpty {
                     self.state.page = .residue
                     self.show()
                 }
             }
         }
         directoryWatcher = observer
-        queue.async { observer.start() }
+        uninstallQueue.async { observer.start() }
     }
 
     // All capacity state and its one-shot wall-clock timer are confined to the main thread.
@@ -397,21 +397,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func trashSelected() {
         guard let review = state.reviews.first, !state.selection.isEmpty, !state.cleaning else { return }
         let selected = review.files.filter { state.selection.contains($0) }
+        guard !selected.isEmpty else { return }
         let monitor = watcher ?? UninstallMonitor()
         state.cleaning = true
-        queue.async {
+        uninstallQueue.async {
             let handled: Set<Residue>
             let message: String
             do {
                 let failures = try monitor.trash(selected, from: review.app)
                 handled = Set(selected).subtracting(failures.keys)
-                message = (["已将 \(handled.count) 项移到废纸篓。"] + selected.compactMap { failures[$0] }).joined(separator: "\n")
+                var seen = Set<String>()
+                let details = selected.compactMap { failures[$0] }.filter { seen.insert($0).inserted }
+                let summary = "已将 \(handled.count) 项移到废纸篓。" + (failures.isEmpty ? "" : "已跳过 \(failures.count) 项。")
+                message = ([summary] + details).joined(separator: "\n")
             } catch {
                 handled = []
                 message = error.localizedDescription
             }
             DispatchQueue.main.async {
                 self.state.cleaning = false
+                guard self.state.reviews.first?.id == review.id else { return }
                 self.state.finishSelection(handled, message: message)
             }
         }
