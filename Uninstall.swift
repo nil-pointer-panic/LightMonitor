@@ -1,95 +1,83 @@
 import AppKit
 
-struct Installed {
-    let id: String
-    let name: String
-    let url: URL
-    let reference: NSURL?
-}
-
 struct Residue: Identifiable, Hashable {
+    enum Match: CaseIterable {
+        case application, component, data, name
+    }
+
     let url: URL
-    let device: dev_t
-    let inode: ino_t
+    let stamp: FileStamp
+    let ownerID: String
+    let match: Match
     var id: URL { url }
 }
 
 struct Review: Identifiable {
+    let id = UUID()
     let app: Installed
     var files: [Residue]
-    var id: String { app.id }
+    var bulkSelection: Set<Residue> { Set(files.filter { $0.match == .application || $0.match == .component }) }
 }
 
 final class UninstallMonitor {
     let roots: [URL]
     let library: URL
-    let lookup: (String) -> [URL]
+    private let lookup: (String) -> [URL]
     private let fm = FileManager.default
+    private let index: AppInventory
     private var previous: [String: Installed] = [:]
-    // A nil deadline means the grace period elapsed but the app is still running.
     private var missing: [String: (app: Installed, confirmAt: TimeInterval?)] = [:]
     private let confirmationDelay: TimeInterval
     fileprivate let isRunning: (String) -> Bool
     var nextConfirmation: TimeInterval? { missing.values.compactMap { $0.confirmAt }.min() }
-    var waitingForExit: Set<String> { Set(missing.compactMap { $0.value.confirmAt == nil ? $0.key : nil }) }
-    private(set) var incompletePlists: [URL] = []
+    private(set) var waitingForExit = Set<String>()
+    var incompletePlists: [URL] { index.incompletePlists }
+    var installedIdentifiers: Set<String> { index.identifiers }
 
     init(roots: [URL] = [URL(fileURLWithPath: "/Applications"),
                          FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")],
          library: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
          confirmationDelay: TimeInterval = 20,
+         index: AppInventory = AppInventory(),
          isRunning: @escaping (String) -> Bool = { id in
              NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
          },
          lookup: @escaping (String) -> [URL] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }) {
         self.roots = roots
-        self.library = library.resolvingSymlinksInPath()
+        // Resolve system aliases in the parent, but never follow a redirected Library.
+        self.library = library.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(library.lastPathComponent, isDirectory: true)
         self.lookup = lookup
         self.isRunning = isRunning
         self.confirmationDelay = confirmationDelay
+        self.index = index
     }
 
-    func inventory() throws -> [String: Installed] {
-        incompletePlists.removeAll(keepingCapacity: true)
-        var apps: [String: Installed] = [:]
-        for root in roots {
-            let urls: [URL]
-            do {
-                urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
-                continue
-            }
-            for url in urls where url.pathExtension.lowercased() == "app" {
-                let plist = url.appendingPathComponent("Contents/Info.plist")
-                guard let info = NSDictionary(contentsOf: plist) else {
-                    if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                        incompletePlists.append(plist)
-                    }
-                    continue
-                }
-                guard let id = info["CFBundleIdentifier"] as? String,
-                      Self.validID(id) else { continue }
-                apps[id] = Installed(id: id, name: url.deletingPathExtension().lastPathComponent,
-                                     url: url, reference: (url as NSURL).fileReferenceURL() as NSURL?)
-            }
-        }
-        return apps
+    func inventory() throws -> [String: Installed] { try index.read(roots: roots) }
+
+    private func existsOutsideTrash(_ url: URL) -> Bool {
+        let path = url.resolvingSymlinksInPath()
+        guard fm.fileExists(atPath: path.path) else { return false }
+        // A folder named .Trash elsewhere is not evidence of an uninstall.
+        let trash = library.deletingLastPathComponent().appendingPathComponent(".Trash")
+        if path.path.hasPrefix(trash.path + "/") { return false }
+        let parts = path.pathComponents
+        return !(parts.count > 5 && parts[1] == "Volumes" && parts[3] == ".Trashes" &&
+                 parts[4] == String(getuid()))
     }
 
-    private static func validID(_ id: String) -> Bool {
-        id.contains(".") && !id.lowercased().hasPrefix("com.apple.") &&
-        id.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
-            !$0.isEmpty && $0.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }
-        }
+    private func stillInstalled(_ app: Installed) -> Bool {
+        index.identifiers.contains(app.id.lowercased()) || fm.fileExists(atPath: app.url.path) ||
+            lookup(app.id).contains(where: existsOutsideTrash) ||
+            app.reference?.filePathURL.map(existsOutsideTrash) == true
     }
 
-    func stillInstalled(_ app: Installed, inventory: [String: Installed]) -> Bool {
-        if inventory[app.id] != nil || fm.fileExists(atPath: app.url.path) { return true }
-        var urls = lookup(app.id)
-        if let resolved = app.reference?.filePathURL { urls.append(resolved) }
-        return urls.contains {
-            let path = $0.resolvingSymlinksInPath()
-            return !path.pathComponents.contains(".Trash") && !path.pathComponents.contains(".Trashes") && fm.fileExists(atPath: path.path)
+    // A separately installed helper, including one embedded in another app,
+    // cannot be attributed exclusively to the removed app.
+    private func owners(of app: Installed) -> [BundleOwner] {
+        [app.owner] + app.helpers.filter {
+            !app.sharedHelpers.contains($0.id) && !index.identifiers.contains($0.id.lowercased()) &&
+                !lookup($0.id).contains(where: existsOutsideTrash)
         }
     }
 
@@ -97,52 +85,101 @@ final class UninstallMonitor {
         let current = try inventory()
         for (id, app) in previous where current[id] == nil { missing[id] = (app, now + confirmationDelay) }
         previous = current
+        waitingForExit.removeAll(keepingCapacity: true)
         var reviews: [Review] = []
         for (id, item) in missing {
             if current[id] != nil { missing.removeValue(forKey: id); continue }
             if let due = item.confirmAt, now < due { continue }
-            if isRunning(id) {
+            missing.removeValue(forKey: id)
+            guard !stillInstalled(item.app) else { continue }
+            let running = ([item.app.owner] + item.app.helpers).map(\.id).filter(isRunning)
+            if !running.isEmpty {
+                waitingForExit.formUnion(running)
                 missing[id] = (item.app, nil)
                 continue
             }
-            missing.removeValue(forKey: id)
-            guard !stillInstalled(item.app, inventory: current) else { continue }
-            let files = candidates(for: id)
+            let files = candidates(for: item.app, sources: owners(of: item.app))
             if !files.isEmpty { reviews.append(Review(app: item.app, files: files)) }
         }
         return reviews
     }
 
-    func candidates(for id: String) -> [Residue] {
-        guard Self.validID(id) else { return [] }
-        let locations = [("Caches", id), ("Preferences", id + ".plist"), ("Application Support", id),
-                         ("Logs", id), ("HTTPStorages", id), ("HTTPStorages", id + ".binarycookies"),
-                         ("Saved Application State", id + ".savedState"), ("WebKit", id),
-                         ("Containers", id), ("Application Scripts", id), ("Cookies", id + ".binarycookies")]
-        return locations.compactMap { folder, name in
-            let url = library.appendingPathComponent(folder).appendingPathComponent(name)
-            var info = stat()
-            guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFLNK,
-                  url.resolvingSymlinksInPath().path == url.path else { return nil }
-            return Residue(url: url, device: info.st_dev, inode: info.st_ino)
-        }
+    private func candidate(in folder: String, named name: String, type: mode_t,
+                           owner: String, match: Residue.Match) -> Residue? {
+        let url = library.appendingPathComponent(folder).appendingPathComponent(name)
+        guard let stamp = FileStamp(url), stamp.type == type, stamp.owner == getuid(),
+              type != S_IFREG || stamp.links == 1,
+              url.resolvingSymlinksInPath().path == url.path else { return nil }
+        return Residue(url: url, stamp: stamp, ownerID: owner, match: match)
     }
 
-    func trash(_ selected: [Residue], from app: Installed) throws -> [Residue: String] {
-        guard !isRunning(app.id) else {
-            throw NSError(domain: "Uninstall", code: 2, userInfo: [NSLocalizedDescriptionKey: "应用仍在运行，请退出后再清理。"])
+    func candidates(for id: String, match: Residue.Match = .application) -> [Residue] {
+        guard BundleOwner.validID(id) else { return [] }
+        let locations: [(String, String, mode_t)] = [
+            ("Caches", id, S_IFDIR), ("Preferences", id + ".plist", S_IFREG),
+            ("Logs", id, S_IFDIR),
+            ("HTTPStorages", id, S_IFDIR), ("HTTPStorages", id + ".binarycookies", S_IFREG),
+            ("Cookies", id + ".binarycookies", S_IFREG)
+        ]
+        // These directories can hold documents, scripts or other persistent data.
+        // Never include them in a bulk selection, even with an exact identifier.
+        let data = [("Application Support", id), ("Containers", id), ("Application Scripts", id),
+                    ("Saved Application State", id + ".savedState"), ("WebKit", id)]
+        return locations.compactMap { candidate(in: $0.0, named: $0.1, type: $0.2, owner: id, match: match) }
+            + data.compactMap { candidate(in: $0.0, named: $0.1, type: S_IFDIR, owner: id, match: .data) }
+    }
+
+    private func candidates(for app: Installed, sources: [BundleOwner]) -> [Residue] {
+        var files = sources.flatMap { candidates(for: $0.id, match: $0.id == app.id ? .application : .component) }
+        let stems = Dictionary(grouping: sources.compactMap(\.fileStem), by: { $0.lowercased() })
+        // Only two literal filenames, never a substring search or a directory.
+        for owner in sources {
+            guard let stem = owner.fileStem, stems[stem.lowercased()]?.count == 1,
+                  !index.names.contains(stem.lowercased()) else { continue }
+            for (folder, file) in [("Logs", stem + ".log"), ("Preferences", stem + "_packet.dat")] {
+                if let item = candidate(in: folder, named: file, type: S_IFREG, owner: owner.id, match: .name) {
+                    files.append(item)
+                }
+            }
         }
-        guard !stillInstalled(app, inventory: try inventory()) else {
-            throw NSError(domain: "Uninstall", code: 1, userInfo: [NSLocalizedDescriptionKey: "检测到应用仍然存在，本次清理已取消。"])
+        var seen = Set<URL>()
+        return files.filter { seen.insert($0.url).inserted }
+    }
+
+    private func cleanupOwners(for app: Installed) throws -> [BundleOwner] {
+        _ = try inventory()
+        guard !stillInstalled(app) else {
+            throw NSError(domain: "Uninstall", code: 1, userInfo: [NSLocalizedDescriptionKey: "检测到应用仍然存在，已停止清理。"])
         }
-        let available = Set(candidates(for: app.id))
+        guard !isRunning(app.id), !app.helpers.contains(where: { isRunning($0.id) }) else {
+            throw NSError(domain: "Uninstall", code: 2, userInfo: [NSLocalizedDescriptionKey: "应用或内置组件仍在运行，请退出后再清理。"])
+        }
+        return owners(of: app)
+    }
+
+    func trash(_ selected: [Residue], from app: Installed,
+               move: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws -> [Residue: String] {
+        var sources = try cleanupOwners(for: app)
+        let available = Set(candidates(for: app, sources: sources))
         var failures: [Residue: String] = [:]
-        for file in selected {
-            guard available.contains(file) else {
-                failures[file] = "\(file.url.path) 已变动，已跳过。"
+        for (offset, file) in selected.enumerated() {
+            // A previous move can take long enough for a reinstall, a helper
+            // restart or a new owner to appear. Keep prior successes on failure.
+            if offset > 0 {
+                do { sources = try cleanupOwners(for: app) }
+                catch {
+                    for pending in selected[offset...] { failures[pending] = error.localizedDescription }
+                    break
+                }
+            }
+            guard available.contains(file), let owner = sources.first(where: { $0.id == file.ownerID }),
+                  file.match != .name || owner.fileStem.map({ !index.names.contains($0.lowercased()) }) == true,
+                  file.url.resolvingSymlinksInPath().path == file.url.path,
+                  FileStamp(file.url) == file.stamp else {
+                failures[file] = "\(file.url.lastPathComponent) 已变动或仍在使用，已跳过。"
                 continue
             }
-            do { try fm.trashItem(at: file.url, resultingItemURL: nil) }
+            do { try move(file.url) }
             catch { failures[file] = "\(file.url.path)　\(error.localizedDescription)" }
         }
         return failures

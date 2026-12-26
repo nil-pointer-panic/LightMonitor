@@ -37,6 +37,7 @@ struct MonitorChecks {
         checkCardOrder()
         checkTraffic()
         checkHistory()
+        try checkResidueMatches()
         try checkWatcher()
     }
 
@@ -224,12 +225,16 @@ struct MonitorChecks {
         let original = result[0].files
         try fm.moveItem(at: cache, to: root.appendingPathComponent("previous"))
         try fm.createDirectory(at: cache, withIntermediateDirectories: true)
-        let failures = try queue.sync { try monitor.trash(original, from: result[0].app) }
+        let failures = try queue.sync {
+            try monitor.trash(original, from: result[0].app) { _ in preconditionFailure("Replaced directory") }
+        }
         precondition(failures.count == 1 && fm.fileExists(atPath: cache.path))
         try fm.moveItem(at: moved, to: app)
         waitForScan()
         do {
-            _ = try queue.sync { try monitor.trash(original, from: result[0].app) }
+            _ = try queue.sync {
+                try monitor.trash(original, from: result[0].app) { _ in preconditionFailure("Reinstalled app") }
+            }
             preconditionFailure("Must refuse when the app has returned")
         } catch { precondition((error as NSError).domain == "Uninstall") }
         let scans = queue.sync { count }

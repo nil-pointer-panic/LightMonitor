@@ -67,6 +67,22 @@ final class PanelState: ObservableObject {
     var trash: (() -> Void)?
     var rate: Rate? { history.rate }
 
+    func updateReviews(_ found: [Review], installed: Set<String>) {
+        let superseded = Set(found.map { $0.app.id.lowercased() })
+        let firstID = reviews.first?.id
+        if !reviews.isEmpty {
+            reviews.removeAll {
+                let id = $0.app.id.lowercased()
+                return installed.contains(id) || superseded.contains(id)
+            }
+        }
+        if !found.isEmpty { reviews.append(contentsOf: found) }
+        if firstID != reviews.first?.id {
+            selection.removeAll()
+            result = ""
+        }
+    }
+
     func keepSelected() {
         guard !cleaning, !selection.isEmpty else { return }
         finishSelection(selection, message: "已保留 \(selection.count) 项。")
@@ -409,7 +425,7 @@ struct MonitorPanel: View {
                     } else if state.page == .application, let app = state.selectedApp {
                         ApplicationDetails(app: app, palette: palette)
                     } else {
-                        residues
+                        ResiduePanel(state: state, palette: palette)
                     }
                 }.frame(maxHeight: .infinity, alignment: .topLeading)
             }
@@ -884,46 +900,4 @@ struct MonitorPanel: View {
         .overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }.help(path)
     }
 
-    @ViewBuilder private var residues: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle("卸载嗅探", isOn: Binding(get: { state.watcherEnabled }, set: { state.changeWatcherEnabled?($0) }))
-                .toggleStyle(.switch).font(.headline)
-            Divider()
-            Text("卸载残留").font(.headline)
-            if let review = state.reviews.first {
-                Text(review.app.name)
-                HStack {
-                    Toggle("全选", isOn: Binding(get: {
-                        state.selection.count == review.files.count
-                    }, set: { selectAll in
-                        state.selection = selectAll ? Set(review.files) : []
-                    })).toggleStyle(.checkbox)
-                    Spacer()
-                    Text("已选 \(state.selection.count) / \(review.files.count) 项")
-                        .font(.caption).foregroundStyle(palette.quiet)
-                }
-                ScrollView {
-                    VStack(alignment: .leading) {
-                        ForEach(review.files) { file in
-                            Toggle(isOn: Binding(get: { state.selection.contains(file) }, set: {
-                                if $0 { state.selection.insert(file) } else { state.selection.remove(file) }
-                            })) { Text((file.url.path as NSString).abbreviatingWithTildeInPath).font(.caption).fixedSize(horizontal: false, vertical: true) }
-                            .toggleStyle(.checkbox)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                HStack {
-                    Button("保留") { state.keepSelected() }.buttonStyle(.bordered)
-                        .help("忽略所选项目，保留原文件")
-                    Spacer()
-                    Button("删除") { state.trash?() }.buttonStyle(.borderedProminent)
-                        .help("将所选项目移到废纸篓")
-                }.disabled(state.selection.isEmpty)
-            } else {
-                Text("暂无待确认的文件").foregroundStyle(palette.quiet)
-            }
-            if !state.result.isEmpty { ScrollView { Text(state.result).font(.caption).textSelection(.enabled) }.frame(maxHeight: 65) }
-            Spacer(minLength: 0)
-        }.disabled(state.cleaning).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-    }
 }
