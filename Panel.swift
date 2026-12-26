@@ -1,34 +1,53 @@
 import SwiftUI
 import AppKit
 
-enum DetailDemand { case none, hardware, cpu, memory }
-enum Page { case system, residue }
-enum Ranking { case cpu, memory, disk }
+enum DetailDemand { case none, cpu, memory, network, disk }
+enum Page { case system, residue, menu, application }
 
 final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
-    @Published var ranking: Ranking = .cpu { didSet { if oldValue != ranking { detailChanged?() } } }
+    @Published var metric: PanelMetric = .cpu { didSet { if oldValue != metric { detailChanged?() } } }
+    @Published var cards = CardLayout(UserDefaults.standard.stringArray(forKey: CardLayout.key)) {
+        didSet {
+            if cards != oldValue { UserDefaults.standard.set(cards.items.map(\.rawValue), forKey: CardLayout.key) }
+        }
+    }
     @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
-        switch (page, ranking) {
+        switch (page, metric) {
         case (.system, .cpu): return .cpu
         case (.system, .memory): return .memory
-        case (.system, .disk): return .hardware
-        case (.residue, _): return .none
+        case (.system, .network): return .network
+        case (.system, .disk): return .disk
+        case (.residue, _), (.menu, _), (.application, _): return .none
         }
     }
-    @Published var hardware: Hardware?
-    @Published var pressure: Pressure = .unknown
+    @Published var metrics = MetricSnapshot()
+    var hardware: Hardware? { metrics.hardware }
+    var pressure: Pressure { metrics.pressure }
+    @Published var selectedApp: AppUsage?
+    @Published var menu = MenuLayout(UserDefaults.standard.stringArray(forKey: MenuLayout.key),
+                                     order: UserDefaults.standard.stringArray(forKey: MenuLayout.orderKey)) {
+        didSet {
+            guard oldValue != menu else { return }
+            UserDefaults.standard.set(menu.items.map(\.rawValue), forKey: MenuLayout.key)
+            UserDefaults.standard.set(menu.order.map(\.rawValue), forKey: MenuLayout.orderKey)
+            menuChanged?(menu)
+        }
+    }
+    var menuChanged: ((MenuLayout) -> Void)?
+    var menuReadings: MenuReadings { metrics.readings(layout: menu, disk: volume, rate: rate) }
     @Published var capacitySnapshot: CapacitySnapshot?
     @Published var capacityInterval = CapacityInterval.daily
     @Published var capacityFailed = false
     var volume: VolumeUsage? { capacitySnapshot?.usage }
     var changeCapacityInterval: ((CapacityInterval) -> Void)?
     var refreshCapacity: (() -> Void)?
-    @Published var history: [Rate?] = []
+    @Published var history = MonitorHistory()
     @Published var cpuApps: [AppUsage]?
     @Published var memoryApps: [AppUsage] = []
+    @Published var traffic: TrafficReport = .waiting
     @Published var packages: [DiskApp] = []
     @Published var scanning = false
     @Published var scanned = false
@@ -46,7 +65,7 @@ final class PanelState: ObservableObject {
     @Published var result = ""
     var scan: (() -> Void)?
     var trash: (() -> Void)?
-    var rate: Rate? { history.last ?? nil }
+    var rate: Rate? { history.rate }
 
     func keepSelected() {
         guard !cleaning, !selection.isEmpty else { return }
@@ -63,41 +82,37 @@ final class PanelState: ObservableObject {
 }
 
 // Keep all custom panel colors in one appearance-aware palette.
-private struct PanelPalette {
+struct PanelPalette {
     let isDark: Bool
 
-    var foreground: Color { isDark ? .white : Color(white: 0.10) }
+    var foreground: Color { isDark ? Color(white: 0.99) : Color(white: 0.051) }
     var surface: Color {
-        isDark ? Color(red: 28 / 255, green: 29 / 255, blue: 32 / 255) : .white
+        isDark ? Color(red: 0.076, green: 0.085, blue: 0.105) : .white
     }
-    var glassWash: LinearGradient {
-        LinearGradient(colors: [surface.opacity(isDark ? 0.70 : 0.63),
-                                surface.opacity(isDark ? 0.56 : 0.49)],
-                       startPoint: .top, endPoint: .bottom)
+    var quiet: Color {
+        isDark ? Color(red: 0.79, green: 0.81, blue: 0.85) : Color(red: 0.30, green: 0.32, blue: 0.36)
     }
-    var quiet: Color { isDark ? Color(white: 0.81) : Color(white: 0.27) }
     var controlAccent: Color {
-        isDark ? Color(red: 139 / 255, green: 219 / 255, blue: 203 / 255)
-               : Color(red: 24 / 255, green: 104 / 255, blue: 96 / 255)
+        isDark ? Color(red: 0.47, green: 0.72, blue: 1) : Color(red: 0.015, green: 0.34, blue: 0.77)
     }
-    var onAccent: Color { isDark ? Color(red: 0.06, green: 0.17, blue: 0.16) : .white }
-    var rule: Color { foreground.opacity(isDark ? 0.15 : 0.12) }
-    var stripe: Color { foreground.opacity(isDark ? 0.055 : 0.035) }
+    var onAccent: Color { isDark ? Color(white: 0.06) : .white }
+    var rule: Color { foreground.opacity(isDark ? 0.105 : 0.075) }
+    var stripe: Color { controlAccent.opacity(isDark ? 0.05 : 0.035) }
     var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.22) }
     var amber: Color {
         isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
     }
     var upload: Color {
-        isDark ? Color(red: 0.44, green: 0.76, blue: 1.0) : Color(red: 0.0, green: 0.29, blue: 0.65)
+        isDark ? Color(red: 0.40, green: 0.69, blue: 1) : Color(red: 0.10, green: 0.42, blue: 0.88)
     }
     var download: Color {
-        isDark ? Color(red: 0.37, green: 0.87, blue: 0.72) : Color(red: 0.0, green: 0.36, blue: 0.28)
+        isDark ? Color(red: 0.18, green: 0.89, blue: 0.66) : Color(red: 0.0, green: 0.54, blue: 0.39)
     }
     var temperature: Color {
         isDark ? Color(red: 1.0, green: 0.51, blue: 0.32) : Color(red: 0.72, green: 0.26, blue: 0.12)
     }
     var success: Color {
-        isDark ? Color(red: 0.49, green: 0.86, blue: 0.58) : Color(red: 0.06, green: 0.37, blue: 0.17)
+        isDark ? Color(red: 0.25, green: 0.88, blue: 0.62) : Color(red: 0.0, green: 0.51, blue: 0.32)
     }
 
     func pressure(_ pressure: Pressure) -> Color {
@@ -118,12 +133,12 @@ private struct SegmentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(selected ? palette.onAccent : palette.foreground)
-            .background(selected ? palette.controlAccent : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(selected ? palette.foreground : Color.clear, in: RoundedRectangle(cornerRadius: 5))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 
-private struct PanelSegments<Value: Hashable>: View {
+struct PanelSegments<Value: Hashable>: View {
     let label: String
     @Binding var selection: Value
     let options: [(value: Value, title: String)]
@@ -177,43 +192,105 @@ private struct PanelSegments<Value: Hashable>: View {
     }
 }
 
-private func capacity(_ size: Int64) -> String {
+func capacity(_ size: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: size, countStyle: .decimal)
 }
 
-private struct TrafficPlot: View {
-    let history: [Rate?]
+private struct TrendChart: View {
+    let metric: PanelMetric
+    let history: MonitorHistory
     let palette: PanelPalette
-    var body: some View {
-        Canvas { context, size in
-            let ceiling = max(1024, history.compactMap { $0 }.map { max($0.up, $0.down) }.max() ?? 0)
-            for isUp in [true, false] {
-                let color = isUp ? palette.upload : palette.download
-                var segment: [CGPoint] = []
-                func stroke() {
-                    guard let first = segment.first, let last = segment.last else { return }
-                    var line = Path()
-                    line.move(to: first)
-                    for point in segment.dropFirst() { line.addLine(to: point) }
-                    var area = line
-                    area.addLine(to: CGPoint(x: last.x, y: size.height))
-                    area.addLine(to: CGPoint(x: first.x, y: size.height))
-                    area.closeSubpath()
-                    context.fill(area, with: .color(color.opacity(0.19)))
-                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
-                    if segment.count == 1 { context.fill(Path(ellipseIn: CGRect(x: first.x - 1, y: first.y - 1, width: 2, height: 2)), with: .color(color)) }
-                    segment.removeAll(keepingCapacity: true)
-                }
-                for (i, sample) in history.enumerated() {
-                    guard let sample else { stroke(); continue }
-                    let x = 1 + CGFloat(30 - history.count + i) / 29 * (size.width - 2)
-                    let y = size.height - 2 - (isUp ? sample.up : sample.down) / ceiling * (size.height - 6)
-                    segment.append(CGPoint(x: x, y: y))
-                }
-                stroke()
-            }
+
+    private var trend: Trend {
+        switch metric {
+        case .cpu: return history.cpu
+        case .memory: return history.memory
+        case .disk: return history.disk
+        case .network: return history.network
         }
-        .accessibilityLabel("最近一分钟的上传和下载速率，共用纵轴")
+    }
+    private var isPercent: Bool { metric == .cpu || metric == .memory }
+    private var primaryColor: Color { metric == .memory ? palette.success : palette.upload }
+
+    var body: some View {
+        let series = trend
+        let peak = series.primaryPeak
+        let ceiling = isPercent ? 100 : max(1024, peak ?? 0, series.secondaryPeak ?? 0)
+        VStack(spacing: 7) {
+            HStack(spacing: 12) {
+                if isPercent {
+                    legend(metric == .cpu ? "CPU 使用率" : "内存使用率", color: primaryColor)
+                    if let peak {
+                        Text(String(format: "峰值 %.1f%%", peak)).foregroundStyle(palette.quiet)
+                    }
+                } else {
+                    legend(metric == .disk ? "读取" : "上传", color: primaryColor,
+                           value: speed(series.points.last?.primary))
+                    legend(metric == .disk ? "写入" : "下载", color: palette.download,
+                           value: speed(series.points.last?.secondary))
+                }
+                Spacer(minLength: 2)
+                Text("近 1 分钟").foregroundStyle(palette.quiet).font(.system(size: 10))
+            }
+            .font(.system(size: 11, weight: .medium)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.8)
+            Canvas { context, size in
+                let height = size.height - 5
+                var guides = Path()
+                for y in [2, 2 + height / 2, 2 + height] {
+                    guides.move(to: CGPoint(x: 0, y: y))
+                    guides.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(guides, with: .color(palette.rule), lineWidth: 0.5)
+                guard let end = series.points.last?.time else { return }
+                func draw(_ key: KeyPath<Trend.Point, Double?>, color: Color) {
+                    var segment: [CGPoint] = []
+                    func stroke() {
+                        guard let first = segment.first, let last = segment.last else { return }
+                        var line = Path()
+                        line.move(to: first)
+                        for point in segment.dropFirst() { line.addLine(to: point) }
+                        var area = line
+                        area.addLine(to: CGPoint(x: last.x, y: height + 2))
+                        area.addLine(to: CGPoint(x: first.x, y: height + 2))
+                        area.closeSubpath()
+                        context.fill(area, with: .linearGradient(Gradient(colors: [color.opacity(0.25), color.opacity(0.04)]),
+                                                                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                        context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                        context.fill(Path(ellipseIn: CGRect(x: last.x - 1.8, y: last.y - 1.8, width: 3.6, height: 3.6)), with: .color(color))
+                        segment.removeAll(keepingCapacity: true)
+                    }
+                    var previous: TimeInterval?
+                    for point in series.points {
+                        guard let value = point[keyPath: key] else { stroke(); continue }
+                        // Break the line when sampling paused, e.g. while the panel was closed.
+                        if let previous, point.time - previous > 6 { stroke() }
+                        previous = point.time
+                        let x = 2 + (1 - (end - point.time) / Trend.duration) * (size.width - 4)
+                        let y = 2 + height * (1 - min(1, max(0, value / ceiling)))
+                        segment.append(CGPoint(x: x, y: y))
+                    }
+                    stroke()
+                }
+                draw(\.primary, color: primaryColor)
+                if !isPercent { draw(\.secondary, color: palette.download) }
+            }
+            .frame(height: 46)
+            .overlay {
+                if peak == nil {
+                    Text("等待采样…").font(.caption).foregroundStyle(palette.quiet)
+                }
+            }
+            .accessibilityLabel(metric.chartLabel + "，最近一分钟")
+        }.padding(.vertical, 9)
+    }
+
+    private func legend(_ title: String, color: Color, value: String? = nil) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(color).frame(width: 11, height: 3)
+            Text(title)
+            if let value { Text(value) }
+        }
     }
 }
 
@@ -250,16 +327,11 @@ struct PanelContent: View {
         if reduceTransparency {
             monitorPanelShape.fill(palette.surface)
         } else {
-            // Leave the native highlight visible around the light panel.
-            let wash = monitorPanelShape.inset(by: palette.isDark ? 0 : 1).fill(palette.glassWash)
+            // Let the system control glass tint and contrast without a fixed color wash.
 #if LIGHTMONITOR_LIQUID_GLASS
             if #available(macOS 26.0, *) {
-                wash.glassEffect(.regular, in: monitorPanelShape)
-            } else {
-                wash
+                Color.clear.glassEffect(.regular, in: monitorPanelShape)
             }
-#else
-            wash
 #endif
         }
     }
@@ -272,6 +344,8 @@ struct MonitorPanel: View {
     @AppStorage("memoryRankingAsPercent") private var memoryAsPercent = false
     @AppStorage("cpuRankingScope") private var cpuRankingScope = RankingScope.topTen
     @AppStorage("memoryRankingScope") private var memoryRankingScope = RankingScope.topTen
+    @AppStorage("networkRankingScope") private var networkRankingScope = RankingScope.topTen
+    @AppStorage("networkSort") private var networkSort = TrafficSort.total
     @AppStorage("diskRankingScope") private var diskRankingScope = RankingScope.topTen
     private let physicalMemory = ProcessInfo.processInfo.physicalMemory
     private func memoryValue(_ bytes: UInt64) -> String {
@@ -300,23 +374,26 @@ struct MonitorPanel: View {
         VStack(spacing: 0) {
             panelHeader
             if state.page == .system {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            overview { category in
-                                state.ranking = category
-                                scroll.scrollTo("ranking", anchor: .top)
-                            }
-                            Rectangle().fill(palette.rule).frame(height: 1)
-                            rankingHeader.id("ranking")
-                            ranking
-                        }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        overview
+                        Rectangle().fill(palette.rule).frame(height: 1)
+                        rankingHeader
+                        ranking
                     }
                 }
                 .id(state.scrollSession)
             } else {
                 Rectangle().fill(palette.rule).frame(height: 1)
-                residues.frame(maxHeight: .infinity, alignment: .topLeading)
+                Group {
+                    if state.page == .menu {
+                        MenuEditor(state: state, palette: palette)
+                    } else if state.page == .application, let app = state.selectedApp {
+                        ApplicationDetails(app: app, palette: palette)
+                    } else {
+                        residues
+                    }
+                }.frame(maxHeight: .infinity, alignment: .topLeading)
             }
             if updater.noticeTag != nil || !updater.message.isEmpty {
                 updateNotice
@@ -324,6 +401,7 @@ struct MonitorPanel: View {
             HStack {
                 Image(systemName: "cpu").foregroundStyle(palette.quiet)
                 Text(state.hardware?.chip ?? "CPU").foregroundStyle(palette.quiet)
+                    .lineLimit(1).truncationMode(.tail).help(state.hardware?.chip ?? "CPU")
                 Spacer()
                 Button("活动监视器") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
@@ -350,13 +428,31 @@ struct MonitorPanel: View {
                     .font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
             } else {
-                Button { state.page = .system } label: {
+                Button { state.page = .system; state.selectedApp = nil } label: {
                     Label("返回监控", systemImage: "chevron.left")
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
             }
             Spacer(minLength: 0)
+            if state.page == .system {
+                Button { state.page = .residue } label: {
+                    HStack(spacing: 4) {
+                        Circle().fill(watcherTint).frame(width: 6, height: 6)
+                        Text(state.reviews.isEmpty ? "卸载嗅探" : "待确认 \(state.reviews.count)")
+                    }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 6)
+                     .frame(height: 26).background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
+                }.help("卸载嗅探 · " + state.watcherStatus).accessibilityValue(state.watcherStatus)
+                Button { state.page = .menu } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .frame(width: 28, height: 26)
+                        .background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(palette.controlAccent)
+                }.accessibilityLabel("自定义菜单栏").help("自定义菜单栏")
+            } else {
+                Text(state.page == .menu ? "菜单栏设置" : state.page == .application ? "应用详情" : "卸载嗅探")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.quiet)
+            }
             Button(action: appearancePreference.cycle) {
                 Image(systemName: appearancePreference.mode.symbol)
                     .font(.system(size: 14, weight: .medium))
@@ -427,52 +523,78 @@ struct MonitorPanel: View {
         .padding(.vertical, 8)
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.system(size: 14, weight: .semibold))
-            .accessibilityAddTraits(.isHeader)
-            .padding(.horizontal, 16).padding(.top, 14)
-    }
-
-    private func metric(_ value: String, _ label: String, color: Color? = nil) -> some View {
-        VStack(spacing: 7) {
-            Text(value).font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
-                .foregroundStyle(color ?? palette.foreground)
-            Text(label).font(.system(size: 12)).foregroundStyle(palette.quiet)
-        }.frame(maxWidth: .infinity)
-    }
-
-    private func overview(selectRanking: @escaping (Ranking) -> Void) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                metric(temperature, "CPU 温度", color: palette.temperature)
-                metric(rpm, "风扇转速 · RPM")
-                metric(diskPercent, "磁盘占用")
-            }.padding(.vertical, 15)
-            Rectangle().fill(palette.rule).frame(height: 1)
-            HStack(spacing: 8) {
-                Image(systemName: "internaldrive").frame(width: 17).foregroundStyle(palette.quiet)
-                if let v = state.volume {
-                    Text("可用 ").foregroundStyle(palette.quiet) + Text(gb(v.free)) + Text(" / 共 ").foregroundStyle(palette.quiet) + Text(gb(v.total))
-                } else { Text("磁盘容量暂不可读").foregroundStyle(palette.quiet) }
-                Spacer()
-                Button("磁盘详情") { selectRanking(.disk) }.foregroundStyle(palette.controlAccent)
-            }.font(.system(size: 12)).padding(.top, 12)
-            HStack(spacing: 10) {
-                Image(systemName: "globe").frame(width: 17).foregroundStyle(palette.quiet)
-                network(state.rate?.up, symbol: "arrow.up.to.line", tint: palette.upload, label: "上传")
-                network(state.rate?.down, symbol: "arrow.down.to.line", tint: palette.download, label: "下载")
-                Spacer()
-                Text("近 1 分钟").font(.system(size: 10)).foregroundStyle(palette.quiet)
-            }.padding(.top, 9)
-            TrafficPlot(history: state.history, palette: palette).frame(height: 42).padding(.vertical, 7)
-            HStack(spacing: 8) {
-                tile("内存压力", symbol: "memorychip", value: state.pressure.name, tint: palette.pressure(state.pressure)) {
-                    selectRanking(.memory)
+    private func metricCard(_ metric: PanelMetric, _ label: String, _ value: String = "", _ detail: String = "") -> some View {
+        let selected = state.metric == metric
+        return Button { state.metric = metric } label: {
+            VStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    if metric == .memory { Circle().fill(palette.pressure(state.pressure)).frame(width: 6, height: 6) }
+                    Text(label).font(.system(size: 11, weight: .medium))
+                }.foregroundStyle(selected ? palette.controlAccent : palette.quiet)
+                if metric == .network {
+                    VStack(alignment: .leading, spacing: 5) {
+                        networkSpeed(state.rate?.up, upload: true)
+                        networkSpeed(state.rate?.down, upload: false)
+                    }.frame(height: 44)
+                } else {
+                    Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(selected ? palette.controlAccent : palette.foreground)
+                    Text(detail).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(palette.quiet)
                 }
-                tile("卸载嗅探", symbol: "trash", value: state.watcherStatus,
-                     tint: watcherTint) { state.page = .residue }
-            }.padding(.bottom, 11)
-        }.padding(.horizontal, 16)
+            }
+            .lineLimit(1).minimumScaleFactor(0.78)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity).frame(height: 78)
+            .background(selected ? palette.controlAccent.opacity(0.11) : palette.tile, in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? palette.controlAccent : palette.rule, lineWidth: selected ? 1 : 0.5) }
+            .contentShape(Rectangle())
+        }.accessibilityAddTraits(selected ? .isSelected : [])
+         .accessibilityHint("查看" + metric.chartLabel + "趋势")
+    }
+
+    private func networkSpeed(_ bytes: Double?, upload: Bool) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: upload ? "arrow.up" : "arrow.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(upload ? palette.upload : palette.download)
+            Text(speed(bytes)).monospacedDigit()
+        }
+        .font(.system(size: 11.5, weight: .semibold))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((upload ? "上传 " : "下载 ") + speed(bytes))
+    }
+
+    private func memorySummary(_ m: MemoryUsage) -> String {
+        String(format: "%.1f / %.0f GB", Double(m.used) / 1073741824, Double(m.total) / 1073741824)
+    }
+
+    private var overview: some View {
+        VStack(spacing: 0) {
+            MetricCardStrip(layout: $state.cards) { metric in
+                switch metric {
+                case .cpu:
+                    metricCard(.cpu, "整机 CPU", state.metrics.cpu.map { String(format: "%.0f%%", $0) } ?? "—", temperature)
+                case .memory:
+                    metricCard(.memory, "内存" + (state.pressure == .unknown ? "" : " · " + state.pressure.name),
+                               state.metrics.memory.map { String(format: "%.0f%%", $0.percent) } ?? "—",
+                               state.metrics.memory.map(memorySummary) ?? "暂不可读")
+                case .network:
+                    metricCard(.network, "网速")
+                case .disk:
+                    metricCard(.disk, "磁盘占用", diskPercent, state.volume.map { "可用 " + gb($0.free) } ?? "暂不可读")
+                }
+            }.padding(.top, 7)
+            HStack(spacing: 5) {
+                Image(systemName: "fanblades")
+                Text(rpm + (rpm == "无风扇" || rpm == "—" ? "" : " RPM")).monospacedDigit().lineLimit(1)
+                Spacer(minLength: 4)
+                if let swap = state.metrics.memory?.swap {
+                    Text("交换已用 " + (swap == 0 ? "0 MB" : capacity(Int64(swap)))).monospacedDigit()
+                }
+            }.font(.system(size: 11)).foregroundStyle(palette.quiet).padding(.vertical, 9)
+            Rectangle().fill(palette.rule).frame(height: 0.5)
+            TrendChart(metric: state.metric, history: state.history, palette: palette)
+        }.padding(.horizontal, 14)
     }
 
     private var watcherTint: Color {
@@ -482,60 +604,44 @@ struct MonitorPanel: View {
     }
 
     private func gb(_ bytes: Int64) -> String { String(format: "%.0f GB", Double(bytes) / 1e9) }
-    private func network(_ bytes: Double?, symbol: String, tint: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).foregroundStyle(tint).fontWeight(.bold)
-            Text(speed(bytes)).monospacedDigit()
-        }.font(.system(size: 12)).accessibilityElement(children: .ignore).accessibilityLabel(label + " " + speed(bytes))
-    }
-
-    private func tile(_ title: String, symbol: String, value: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack { Image(systemName: symbol).foregroundStyle(palette.quiet); Text(title).fontWeight(.semibold); Spacer() }
-                HStack { Circle().fill(tint).frame(width: 5, height: 5); Text(value); Spacer(); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.quiet) }
-                    .foregroundStyle(tint)
-            }.font(.system(size: 12)).padding(9)
-            .background(palette.tile, in: RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.rule, lineWidth: 0.5) }
-            .contentShape(Rectangle())
-        }
-    }
 
     private var rankingScope: Binding<RankingScope> {
-        switch state.ranking {
+        switch state.metric {
         case .cpu: return $cpuRankingScope
         case .memory: return $memoryRankingScope
         case .disk: return $diskRankingScope
+        case .network: return $networkRankingScope
         }
     }
 
     private var rankingHeader: some View {
         HStack {
-            sectionTitle("应用占用")
+            PanelSegments(label: "监控指标", selection: $state.metric,
+                          options: state.cards.items.map { ($0, $0.title) })
             Spacer()
             PanelSegments(label: "排行显示范围", selection: rankingScope,
-                          options: [(.topTen, "前 10"), (.all, "全部")])
-                .controlSize(.small).padding(.trailing, 16).padding(.top, 14)
-        }
+                          options: [(.topTen, "前 10"), (.all, "全部")]).controlSize(.small)
+        }.padding(.horizontal, 14).padding(.top, 12)
     }
 
     private var ranking: some View {
-        VStack(spacing: 9) {
-            HStack {
-                PanelSegments(label: "应用占用", selection: $state.ranking,
-                              options: [(.cpu, "CPU"), (.memory, "内存"), (.disk, "磁盘")])
-                Spacer()
-                if state.ranking == .disk {
-                    Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }.disabled(state.scanning)
-                } else if state.ranking == .memory {
-                    PanelSegments(label: "内存显示单位", selection: $memoryAsPercent,
-                                  options: [(false, "数值"), (true, "百分比")])
-                        .controlSize(.small)
-                        .help("百分比为应用物理内存足迹占本机物理内存的比例")
-                }
-            }.font(.caption)
-            if state.ranking == .disk {
+        VStack(spacing: 8) {
+            if state.metric == .memory || state.metric == .disk {
+                HStack {
+                    Text(state.metric == .disk ? "应用安装包" : "内存显示").foregroundStyle(palette.quiet)
+                    Spacer()
+                    if state.metric == .disk {
+                        Button(state.scanning ? "统计中…" : "重算安装包") { state.scan?() }
+                            .disabled(state.scanning).foregroundStyle(palette.controlAccent)
+                    } else {
+                        PanelSegments(label: "内存显示单位", selection: $memoryAsPercent,
+                                      options: [(false, "数值"), (true, "百分比")])
+                            .controlSize(.small)
+                            .help("百分比为应用物理内存足迹占本机物理内存的比例")
+                    }
+                }.font(.caption)
+            }
+            if state.metric == .disk {
                 HStack(spacing: 8) {
                     Text("容量更新").foregroundStyle(palette.quiet)
                     PanelSegments(label: "容量更新",
@@ -546,7 +652,7 @@ struct MonitorPanel: View {
                 }.font(.caption)
                 HStack {
                     if let snapshot = state.capacitySnapshot {
-                        Text("可用 " + gb(snapshot.usage.free))
+                        Text("共 " + gb(snapshot.usage.total))
                         Spacer()
                         Text(snapshot.date.formatted(.dateTime.month().day().hour().minute().second()))
                             .help("上次成功更新容量的时间")
@@ -555,15 +661,13 @@ struct MonitorPanel: View {
                     Button("刷新容量") { state.refreshCapacity?() }.foregroundStyle(palette.controlAccent)
                 }.font(.caption2).foregroundStyle(palette.quiet)
             }
-            switch state.ranking {
+            switch state.metric {
             case .cpu:
                 LazyVStack(spacing: 0) {
                     if let apps = state.cpuApps, !apps.isEmpty {
                         metricTableHeader("CPU %", "内存 %")
-                        ForEach(cpuRankingScope.visible(apps).indices, id: \.self) { index in
-                            let app = apps[index]
-                            metricTableRow(app.name, cpuValue(app.cpuPercent), memoryPercent(app.bytes),
-                                           path: app.path, shaded: index.isMultiple(of: 2) == false)
+                        ForEach(cpuRankingScope.visible(apps)) { app in
+                            metricTableRow(app, cpuValue(app.cpuPercent), memoryPercent(app.bytes))
                         }
                     } else {
                         Text(state.cpuApps == nil ? "正在采样 CPU…" : "暂无可读取的应用 CPU 数据")
@@ -576,10 +680,8 @@ struct MonitorPanel: View {
                         Text("等待读取应用内存").foregroundStyle(palette.quiet).padding()
                     } else {
                         metricTableHeader(memoryAsPercent ? "内存 %" : "内存", "CPU %")
-                        ForEach(memoryRankingScope.visible(state.memoryApps).indices, id: \.self) { index in
-                            let app = state.memoryApps[index]
-                            metricTableRow(app.name, memoryValue(app.bytes), cpuValue(app.cpuPercent),
-                                           path: app.path, shaded: index.isMultiple(of: 2) == false)
+                        ForEach(memoryRankingScope.visible(state.memoryApps)) { app in
+                            metricTableRow(app, memoryValue(app.bytes), cpuValue(app.cpuPercent))
                         }
                     }
                 }.id("memory-ranking")
@@ -588,40 +690,172 @@ struct MonitorPanel: View {
                     ForEach(diskRankingScope.visible(state.packages)) { app in
                         row(app.url.deletingPathExtension().lastPathComponent, (app.partial ? "部分 " : "") + (app.bytes.map(capacity) ?? "—"), path: app.url.path)
                     }
-                    if state.packages.isEmpty { Text(state.scanning ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(palette.quiet).padding() }
+                    if state.packages.isEmpty { Text(state.scanning || !state.scanned ? "正在统计应用安装包…" : "暂无应用数据").foregroundStyle(palette.quiet).padding() }
                 }.id("disk-ranking")
+            case .network:
+                networkRanking
             }
-        }.padding(14)
-         .onAppear { if state.ranking == .disk && !state.scanned { state.scan?() } }
-         .onChange(of: state.ranking) { _, r in if r == .disk && !state.scanned { state.scan?() } }
+        }.padding(.horizontal, 14).padding(.vertical, 8)
     }
+
+    private let speedColumn: CGFloat = 79
+
+    private var networkRanking: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                sortHeading(.total, "应用 · 合计").frame(maxWidth: .infinity, alignment: .leading)
+                sortHeading(.upload, "上传").frame(width: speedColumn, alignment: .trailing)
+                sortHeading(.download, "下载").frame(width: speedColumn, alignment: .trailing)
+                Color.clear.frame(width: 12, height: 1)
+            }.padding(.horizontal, 6).padding(.vertical, 5)
+            switch state.traffic {
+            case .waiting:
+                Text("正在采样应用网速…").foregroundStyle(palette.quiet).padding(.vertical, 12)
+            case .unavailable:
+                Text("暂时无法读取应用网速，切回网速页可重试。")
+                    .foregroundStyle(palette.quiet).padding(.vertical, 12)
+            case .ready(let rows):
+                if rows.isEmpty {
+                    Text("当前没有检测到应用流量").foregroundStyle(palette.quiet).padding(.vertical, 12)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(networkRankingScope.visible(networkSort.ranked(rows))) { row in
+                            if let app = row.app {
+                                metricTableRow(app, speed(row.rate.up), speed(row.rate.down), rate: row.rate)
+                            } else {
+                                trafficProcessRow(row)
+                            }
+                        }
+                    }
+                }
+            }
+            Text("含本机连接和代理转发，合计可能与网卡速率不同。")
+                .font(.caption2).foregroundStyle(palette.quiet)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+            DisclosureGroup("近 1 分钟网卡统计") { networkSummary }
+                .font(.caption).foregroundStyle(palette.quiet)
+        }.id("network-ranking")
+    }
+
+    private func sortHeading(_ sort: TrafficSort, _ label: String) -> some View {
+        let selected = networkSort == sort
+        return Button { networkSort = sort } label: {
+            HStack(spacing: 3) {
+                if sort != .total {
+                    Image(systemName: sort == .upload ? "arrow.up" : "arrow.down")
+                        .foregroundStyle(sort == .upload ? palette.upload : palette.download)
+                }
+                Text(label)
+                if selected { Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) }
+            }.contentShape(Rectangle())
+        }
+        .font(.caption.weight(selected ? .semibold : .regular))
+        .foregroundStyle(selected ? palette.controlAccent : palette.quiet)
+        .help("按" + (sort == .total ? "上传和下载合计" : label) + "速度从高到低排列")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func trafficProcessRow(_ row: AppTraffic) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "terminal").frame(width: 19, height: 19).foregroundStyle(palette.quiet)
+            Text(row.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(speed(row.rate.up)).frame(width: speedColumn, alignment: .trailing)
+            Text(speed(row.rate.down)).frame(width: speedColumn, alignment: .trailing)
+            Color.clear.frame(width: 12, height: 1)
+        }
+        .font(.system(size: 12)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+        .padding(.horizontal, 6).padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.name + "，上传 " + speed(row.rate.up) + "，下载 " + speed(row.rate.down))
+        .help("独立进程 · " + row.name + " · " + row.id)
+    }
+
+    private var networkSummary: some View {
+        let samples = state.history.network.points
+        let upload = samples.compactMap(\.primary)
+        let download = samples.compactMap(\.secondary)
+        return VStack(spacing: 0) {
+            HStack {
+                Text("网络速率")
+                Spacer()
+                Text("Wi-Fi 与以太网合计")
+            }.font(.caption).foregroundStyle(palette.quiet).padding(.vertical, 5)
+            Grid(alignment: .trailing, horizontalSpacing: 8, verticalSpacing: 10) {
+                GridRow {
+                    Text("方向").frame(width: 52, alignment: .leading)
+                    Text("当前").frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("平均").frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("峰值").frame(maxWidth: .infinity, alignment: .trailing)
+                }.font(.caption).foregroundStyle(palette.quiet)
+                Divider()
+                transferRow("上传", color: palette.upload, current: state.rate?.up, values: upload)
+                Divider()
+                transferRow("下载", color: palette.download, current: state.rate?.down, values: download)
+            }
+            .font(.system(size: 12)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 6).padding(.vertical, 10)
+        }
+    }
+
+    private func transferRow(_ title: String, color: Color, current: Double?, values: [Double]) -> some View {
+        GridRow {
+            HStack(spacing: 5) {
+                Capsule().fill(color).frame(width: 11, height: 3)
+                Text(title)
+            }.gridColumnAlignment(.leading)
+            Text(speed(current))
+            Text(speed(values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)))
+            Text(speed(values.max()))
+        }
+    }
+
     private func metricTableHeader(_ primary: String, _ secondary: String) -> some View {
         HStack(spacing: 6) {
             Text("应用").frame(maxWidth: .infinity, alignment: .leading)
             Text(primary).frame(width: 70, alignment: .trailing)
             Text(secondary).frame(width: 54, alignment: .trailing)
+            Color.clear.frame(width: 12, height: 1)
         }
         .font(.caption).foregroundStyle(palette.quiet)
         .padding(.horizontal, 6).padding(.vertical, 5)
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func metricTableRow(_ name: String, _ primary: String, _ secondary: String,
-                                path: String, shaded: Bool) -> some View {
-        HStack(spacing: 6) {
-            Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(primary).monospacedDigit().frame(width: 70, alignment: .trailing)
-            Text(secondary).monospacedDigit().foregroundStyle(palette.quiet)
-                .frame(width: 54, alignment: .trailing)
-        }
-        .font(.system(size: 12)).padding(.horizontal, 6).padding(.vertical, 6)
-        .background { if shaded { RoundedRectangle(cornerRadius: 5).fill(palette.stripe) } }
-        .help(path)
+    private func metricTableRow(_ app: AppUsage, _ primary: String, _ secondary: String, rate: Rate? = nil) -> some View {
+        Button {
+            var selection = app
+            selection.transferRate = rate
+            state.selectedApp = selection
+            state.page = .application
+        } label: {
+            HStack(spacing: 6) {
+                ApplicationIcon(path: app.path)
+                Text(app.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(primary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: rate == nil ? 70 : speedColumn, alignment: .trailing)
+                Text(secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(rate == nil ? palette.quiet : palette.foreground)
+                    .frame(width: rate == nil ? 54 : speedColumn, alignment: .trailing)
+                Image(systemName: "ellipsis").frame(width: 12).foregroundStyle(palette.quiet)
+            }
+            .font(.system(size: 12)).padding(.horizontal, 6).padding(.vertical, 6)
+            .overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }
+            .contentShape(Rectangle())
+        }.help("查看应用详情和退出选项 · " + app.path)
+         .accessibilityLabel(rate == nil ? "\(app.name)、\(primary)、\(secondary)" : "\(app.name)，上传 \(primary)，下载 \(secondary)")
+         .accessibilityHint("查看进程详情和退出选项")
     }
 
     private func row(_ name: String, _ amount: String, path: String) -> some View {
-        HStack { Text(name).lineLimit(1); Spacer(); Text(amount).monospacedDigit().foregroundStyle(palette.quiet) }
-            .font(.system(size: 12)).padding(.vertical, 7).overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }.help(path)
+        HStack {
+            ApplicationIcon(path: path)
+            Text(name).lineLimit(1)
+            Spacer()
+            Text(amount).monospacedDigit()
+        }
+        .font(.system(size: 12)).padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 0.5) }.help(path)
     }
 
     @ViewBuilder private var residues: some View {

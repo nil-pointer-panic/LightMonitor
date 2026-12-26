@@ -3,6 +3,30 @@ import SwiftUI
 
 private final class PressureDot: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    private var x: NSLayoutConstraint?
+    private var y: NSLayoutConstraint?
+
+    func attach(to button: NSStatusBarButton) {
+        wantsLayer = true
+        layer?.cornerRadius = 3
+        setAccessibilityElement(false)
+        translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(self)
+        x = centerXAnchor.constraint(equalTo: button.centerXAnchor)
+        y = centerYAnchor.constraint(equalTo: button.centerYAnchor)
+        x?.isActive = true
+        y?.isActive = true
+        widthAnchor.constraint(equalToConstant: 6).isActive = true
+        heightAnchor.constraint(equalToConstant: 6).isActive = true
+    }
+
+    func update(_ reading: MenuReadings) {
+        guard let point = reading.layout.dotOrigin else { isHidden = true; return }
+        isHidden = false
+        x?.constant = point.x + 3 - reading.layout.width / 2
+        y?.constant = 8 - point.y
+        layer?.backgroundColor = reading.pressure.color.cgColor
+    }
 }
 
 final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -14,37 +38,46 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let diskQueue = DispatchQueue(label: "local.lightmonitor.disk", qos: .utility)
     private var watcher: UninstallMonitor?
     private var directoryWatcher: ApplicationWatcher?
+    private var drawn: MenuReadings?
+    private var menu = MenuLayout() // sampling queue only
+    private var latest = MetricSnapshot() // sampling queue only
+    private var snapshot = MetricSnapshot() // main thread
+    private var history = MonitorHistory() // main thread
     private var timer: DispatchSourceTimer?
     private var backgroundMetrics: DispatchSourceTimer?
     private var capacityTimer: DispatchSourceTimer?
-    private var latestCPU: Double?
-    private var latestPressure = Pressure.unknown
+    private var fastTimerRunning = false
+    private var backgroundTimerRunning = false
+    private var trafficMonitor: AppTrafficMonitor?
     private var network = NetworkSampler()
+    private var diskActivity = DiskActivitySampler()
     private var cpu = CPUSampler()
     private var appUsage = AppUsageSampler()
-    // One short warm-up only when CPU ranking becomes visible, never in the background.
-    private let cpuWarmupInterval: TimeInterval = 0.5
     // The shared tick is 2 s with timer leeway; skip the next tick after a ranking read.
     private let cpuRankingInterval: TimeInterval = 3.7
     private var cpuRankingSampledAt: TimeInterval?
-    private var cpuWarmup: DispatchWorkItem?
+    private var hasCPUBaseline = false
     private var demand = DetailDemand.none
     private var detailsOpen = false // sampling queue only
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        bar = NSStatusBar.system.statusItem(withLength: MenuSpeed.imageSize.width)
+        bar = NSStatusBar.system.statusItem(withLength: state.menu.width)
         if let button = bar.button {
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
             button.target = self
             button.action = #selector(toggle)
-            dot.wantsLayer = true
-            dot.layer?.cornerRadius = 3
-            dot.setAccessibilityElement(false)
-            button.addSubview(dot)
+            dot.attach(to: button)
         }
-        showStatus(rate: nil, cpu: nil, pressure: .unknown)
+        showStatus()
+        menu = state.menu
+        state.menuChanged = { [weak self] layout in
+            guard let self else { return }
+            if self.bar.length != layout.width { self.bar.length = layout.width }
+            self.showStatus()
+            self.queue.async { self.menu = layout }
+        }
         panel.delegate = self
         state.detailChanged = { [weak self] in self?.updateDemand() }
         state.scan = { [weak self] in self?.scanDisk() }
@@ -59,35 +92,61 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configureCapacity()
         let background = DispatchSource.makeTimerSource(queue: queue)
         background.setEventHandler { [weak self] in
-            guard let self, !self.detailsOpen else { return }
+            guard let self, self.backgroundTimerRunning, !self.detailsOpen else { return }
             self.sample(networkDue: false, metricsDue: true)
         }
-        background.schedule(deadline: .now(), repeating: 5, leeway: .milliseconds(150))
         backgroundMetrics = background
         background.resume()
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: 2, leeway: .milliseconds(150))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, self.fastTimerRunning else { return }
             self.sample(networkDue: true, metricsDue: self.detailsOpen)
         }
         self.timer = timer
         timer.resume()
+        queue.async { self.updateTimers(initial: true) }
         UpdateInstaller.markLaunchReady()
     }
 
-    private func showStatus(rate: Rate?, cpu: Double?, pressure: Pressure) {
+    // Leave existing deadlines alone when the panel opens or closes. Only
+    // start a timer for a previously unmonitored metric on its next interval.
+    private func updateTimers(initial: Bool = false) {
+        let fast = detailsOpen || menu.items.contains(.network)
+        if fast != fastTimerRunning {
+            fastTimerRunning = fast
+            if fast {
+                timer?.schedule(deadline: initial ? .now() : .now() + 2, repeating: 2, leeway: .milliseconds(150))
+            } else {
+                timer?.schedule(deadline: .distantFuture)
+                network = NetworkSampler()
+                DispatchQueue.main.async { self.history.network = Trend() }
+            }
+        }
+        let background = menu.items.contains { $0 != .network && $0 != .disk }
+        if background != backgroundTimerRunning {
+            backgroundTimerRunning = background
+            if background {
+                backgroundMetrics?.schedule(deadline: initial ? .now() : .now() + 5, repeating: 5, leeway: .milliseconds(150))
+            } else {
+                backgroundMetrics?.schedule(deadline: .distantFuture)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        queue.sync { trafficMonitor?.stop() }
+    }
+
+    private func showStatus() {
         guard let button = bar.button else { return }
-        button.image = MenuSpeed.image(for: rate, cpu: cpu)
-        let marginX = (button.bounds.width - MenuSpeed.imageSize.width) / 2
-        let marginY = (button.bounds.height - MenuSpeed.imageSize.height) / 2
-        dot.frame = NSRect(x: marginX + 18, y: marginY + (button.isFlipped ? 14 : 2), width: 6, height: 6)
-        dot.layer?.backgroundColor = pressure.color.cgColor
-        let load = cpu.map { String(format: "%.0f%%", $0) } ?? "—"
-        let info = "CPU " + load + "，内存压力" + pressure.name + "，上传 " + speed(rate?.up) + "，下载 " + speed(rate?.down)
-        button.toolTip = info
-        button.setAccessibilityLabel("LightMonitor，" + info)
+        let reading = snapshot.readings(layout: state.menu, disk: state.volume, rate: history.rate)
+        guard drawn != reading else { return }
+        drawn = reading
+        button.image = reading.image()
+        dot.update(reading)
+        button.toolTip = reading.description
+        button.setAccessibilityLabel("LightMonitor，" + reading.description)
     }
 
     @objc private func toggle() {
@@ -96,12 +155,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func show() {
         guard !panel.isVisible, let button = bar.button, button.window?.screen != nil else { return }
+        state.metrics = snapshot
+        state.history = history
         let requested = state.detailDemand
         queue.async {
             self.resetDetailSampling(to: requested)
             self.detailsOpen = true
-            self.backgroundMetrics?.schedule(deadline: .distantFuture)
-            self.sample(networkDue: false, metricsDue: true)
+            self.updateTimers()
         }
         panel.present(at: button)
     }
@@ -110,9 +170,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         queue.async {
             self.detailsOpen = false
             self.resetDetailSampling(to: .none)
-            self.backgroundMetrics?.schedule(deadline: .now() + 5, repeating: 5, leeway: .milliseconds(150))
+            self.updateTimers()
         }
-        state.memoryApps = []
+        state.selectedApp = nil
         state.page = .system
         // Start the next menu-bar presentation at the top, without resetting updater state.
         state.scrollSession &+= 1
@@ -126,55 +186,62 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateDemand() {
         guard panel.isVisible else { return }
         let requested = state.detailDemand
-        state.memoryApps = []
         queue.async {
             guard self.detailsOpen, self.demand != requested else { return }
             self.resetDetailSampling(to: requested)
-            self.details()
         }
     }
 
     private func resetDetailSampling(to requested: DetailDemand) {
         demand = requested
+        // Returning to the overview needs a new baseline, not a rate averaged over a pause.
+        if requested == .none { diskActivity = DiskActivitySampler() }
         appUsage = AppUsageSampler()
         cpuRankingSampledAt = nil
-        cpuWarmup?.cancel()
-        cpuWarmup = nil
+        hasCPUBaseline = false
+        trafficMonitor?.stop()
+        trafficMonitor = nil
     }
 
+    // Only the periodic sample calls this. A click changes demand, never counters.
     private func details() {
-        let requested = demand
-        guard requested != .none else { return }
-        let hardware = Hardware.read()
-        DispatchQueue.main.async { self.state.hardware = hardware }
-        if requested == .cpu {
+        switch demand {
+        case .none:
+            return
+        case .disk:
+            DispatchQueue.main.async {
+                if self.panel.isVisible && self.state.detailDemand == .disk && !self.state.scanned && !self.state.scanning {
+                    self.scanDisk()
+                }
+            }
+        case .cpu:
             sampleCPURanking()
-        } else if requested == .memory {
+        case .memory:
             let apps = appUsage.read(cpuRanking: false)
             DispatchQueue.main.async {
                 guard self.panel.isVisible, self.state.detailDemand == .memory else { return }
                 self.state.memoryApps = apps
             }
+        case .network:
+            guard trafficMonitor == nil else { return }
+            let monitor = AppTrafficMonitor(queue: queue) { [weak self] report in
+                DispatchQueue.main.async {
+                    guard let self, self.panel.isVisible, self.state.detailDemand == .network else { return }
+                    self.state.traffic = report
+                }
+            }
+            trafficMonitor = monitor
+            monitor.start()
         }
     }
 
     private func sampleCPURanking() {
-        guard detailsOpen, demand == .cpu else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let previous = cpuRankingSampledAt
-        let minimumInterval = cpuWarmup == nil ? cpuRankingInterval : cpuWarmupInterval
-        if let previous, now - previous < minimumInterval { return }
+        if let previous = cpuRankingSampledAt, now - previous < cpuRankingInterval { return }
         let apps = appUsage.read(cpuRanking: true)
+        // Establish a baseline on one regular tick and publish on the next.
+        guard hasCPUBaseline else { hasCPUBaseline = true; return }
         cpuRankingSampledAt = now
-        guard previous != nil else {
-            // The first read only establishes the baseline. Keep any previous ranking visible.
-            let warmup = DispatchWorkItem { [weak self] in self?.sampleCPURanking() }
-            cpuWarmup = warmup
-            queue.asyncAfter(deadline: .now() + cpuWarmupInterval, execute: warmup)
-            return
-        }
-        cpuWarmup?.cancel()
-        cpuWarmup = nil
         DispatchQueue.main.async {
             guard self.panel.isVisible, self.state.detailDemand == .cpu else { return }
             self.state.cpuApps = apps
@@ -182,19 +249,36 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func sample(networkDue: Bool, metricsDue: Bool) {
+        let time = Date.timeIntervalSinceReferenceDate
+        let cpuDue = metricsDue && (detailsOpen || menu.items.contains(.cpu))
+        let memoryDue = metricsDue && (detailsOpen || menu.items.contains(.memory))
+        let diskDue = metricsDue && detailsOpen && demand != .none
         let rate = networkDue ? network.read() : nil
+        let activity = diskDue ? diskActivity.read() : nil
         if metricsDue {
-            latestCPU = cpu.read()
-            latestPressure = Pressure(rawValue: pressureLevel() ?? 0) ?? .unknown
-        }
-        let usage = latestCPU, pressure = latestPressure
-        DispatchQueue.main.async {
-            if networkDue {
-                self.state.history.append(rate)
-                if self.state.history.count > 30 { self.state.history.removeFirst() }
+            if cpuDue { latest.cpu = cpu.read() }
+            if detailsOpen || menu.items.contains(.pressure) {
+                latest.pressure = Pressure(rawValue: pressureLevel() ?? 0) ?? .unknown
             }
-            if self.state.pressure != pressure { self.state.pressure = pressure }
-            self.showStatus(rate: self.state.rate, cpu: usage, pressure: pressure)
+            if memoryDue {
+                latest.memory = MemoryUsage.read(includeSwap: detailsOpen)
+            }
+            let temperature = detailsOpen || menu.items.contains(.temperature)
+            let fans = detailsOpen || menu.items.contains(.fans)
+            if temperature || fans { latest.hardware = Hardware.read(temperature: temperature, fans: fans) }
+        }
+        let metrics = latest
+        DispatchQueue.main.async {
+            self.snapshot = metrics
+            if cpuDue { self.history.cpu.append(metrics.cpu, at: time) }
+            if memoryDue { self.history.memory.append(metrics.memory?.percent, at: time) }
+            if diskDue { self.history.disk.append(activity?.read, activity?.write, at: time) }
+            if networkDue { self.history.network.append(rate?.up, rate?.down, at: time) }
+            if self.panel.isVisible {
+                if metricsDue { self.state.metrics = metrics }
+                self.state.history = self.history
+            }
+            self.showStatus()
         }
         if metricsDue && detailsOpen { details() }
     }
@@ -244,6 +328,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         state.refreshCapacity = { [weak self] in self?.readCapacity() }
         scheduleCapacity()
+        showStatus()
     }
 
     private func scheduleCapacity() {
@@ -274,6 +359,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let snapshot = CapacitySnapshot(usage: usage, date: Date())
         state.capacitySnapshot = snapshot
         state.capacityFailed = false
+        showStatus()
         if let data = try? JSONEncoder().encode(snapshot) {
             UserDefaults.standard.set(data, forKey: "lastCapacitySnapshot")
         }

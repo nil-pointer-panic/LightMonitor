@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import IOKit.storage
 
 func systemString(_ name: String) -> String {
     var length = 0
@@ -17,13 +18,35 @@ func pressureLevel() -> Int32? {
     return value
 }
 
+struct MemoryUsage {
+    let used: UInt64
+    let total: UInt64
+    let swap: UInt64?
+    var percent: Double { 100 * Double(used) / Double(total) }
+
+    static func read(includeSwap: Bool) -> Self? {
+        let total = ProcessInfo.processInfo.physicalMemory
+        var used: UInt64 = 0
+        guard total > 0, memory_used(&used) != 0, used <= total else { return nil }
+        var swap = xsw_usage()
+        var count = MemoryLayout.size(ofValue: swap)
+        let valid = includeSwap && sysctlbyname("vm.swapusage", &swap, &count, nil, 0) == 0
+        return Self(used: used, total: total, swap: valid ? swap.xsu_used : nil)
+    }
+}
+
 struct Hardware {
     let temperature: Double?
     let fans: [Double?]?
     let chip: String
 
-    static func read() -> Hardware {
+    static func read(temperature: Bool = true, fans: Bool = true) -> Hardware {
         let chip = systemString("machdep.cpu.brand_string")
+        return Hardware(temperature: temperature ? readTemperature(chip) : nil,
+                        fans: fans ? readFans() : nil, chip: chip)
+    }
+
+    private static func readTemperature(_ chip: String) -> Double? {
         let keys: String
         if chip.hasPrefix("Apple M5") {
             keys = "Tp00 Tp04 Tp08 Tp0C Tp0G Tp0K Tp0O Tp0R Tp0U Tp0X Tp0a Tp0d Tp0g Tp0j Tp0m Tp0p Tp0u Tp0y"
@@ -36,7 +59,8 @@ struct Hardware {
         } else if chip.hasPrefix("Apple M1") {
             keys = "Tp09 Tp0T Tp01 Tp05 Tp0D Tp0H Tp0L Tp0P Tp0X Tp0b"
         } else {
-            keys = "TC0D TC0E TC0F TC0P"
+            // 仅使用已知 M 系列机型的传感器，未知型号暂不显示温度。
+            return nil
         }
         let hidTemperature = chip.hasPrefix("Apple M1") ? m1_cpu_temperature() : .nan
         let temperature: Double?
@@ -46,45 +70,117 @@ struct Hardware {
             let readings = keys.split(separator: " ").map { sensor_value(String($0)) }.filter { (1...125).contains($0) }
             temperature = readings.isEmpty ? nil : readings.reduce(0, +) / Double(readings.count)
         }
+        return temperature
+    }
+
+    private static func readFans() -> [Double?]? {
         let count = sensor_value("FNum")
-        let fans: [Double?]? = (0...10).contains(count) ? (0..<Int(count)).map {
+        return (0...10).contains(count) ? (0..<Int(count)).map {
             let rpm = sensor_value("F\($0)Ac")
             return (0...20000).contains(rpm) ? rpm : nil
         } : nil
-        return Hardware(temperature: temperature, fans: fans, chip: chip)
     }
 }
 
-struct Counters { let received: UInt64; let sent: UInt64 }
-struct Rate { let down: Double; let up: Double }
-struct NetworkSampler {
-    var previous: [String: Counters] = [:]
-    var time: TimeInterval?
-    mutating func update(_ current: [String: Counters], at now: TimeInterval) -> Rate? {
+struct Rate: Equatable { let down: Double; let up: Double }
+
+// Compare counters per source so attaching or removing a device cannot create a spike.
+struct ByteRateSampler<Source: Hashable> {
+    typealias Counts = (input: UInt64, output: UInt64)
+    private var previous: [Source: Counts] = [:]
+    private var time: TimeInterval?
+
+    mutating func update(_ current: [Source: Counts], at now: TimeInterval) -> (input: Double, output: Double)? {
         defer { previous = current; time = now }
         guard let time, (0.05...15).contains(now - time) else { return nil }
-        var down = 0.0, up = 0.0, matched = false
-        for (name, value) in current {
-            guard let last = previous[name], value.received >= last.received, value.sent >= last.sent else { continue }
+        var input = 0.0, output = 0.0, matched = false
+        for (key, value) in current {
+            guard let last = previous[key], value.input >= last.input, value.output >= last.output else { continue }
             matched = true
-            down += Double(value.received - last.received)
-            up += Double(value.sent - last.sent)
+            input += Double(value.input - last.input)
+            output += Double(value.output - last.output)
         }
-        return matched ? Rate(down: down / (now - time), up: up / (now - time)) : nil
+        return matched ? (input / (now - time), output / (now - time)) : nil
     }
+}
+
+struct NetworkSampler {
+    private var sampler = ByteRateSampler<String>()
+
     mutating func read() -> Rate? {
-        var counters: [String: Counters] = [:]
+        typealias Interfaces = [String: ByteRateSampler<String>.Counts]
+        var counters: Interfaces = [:]
         let ok = withUnsafeMutablePointer(to: &counters) { output in
             network_counters({ name, received, sent, context in
-            guard let name, let context else { return }
-            let key = String(cString: name)
-            // Wi-Fi and Ethernet BSD devices. Skip loopback and VPN overlays.
-            guard key.hasPrefix("en"), !key.dropFirst(2).isEmpty, key.dropFirst(2).allSatisfy(\.isNumber) else { return }
-            context.assumingMemoryBound(to: [String: Counters].self).pointee[key] = Counters(received: received, sent: sent)
-        }, output)
+                guard let name, let context else { return }
+                let key = String(cString: name)
+                // Wi-Fi and Ethernet BSD devices. Skip loopback and VPN overlays.
+                guard key.hasPrefix("en"), !key.dropFirst(2).isEmpty, key.dropFirst(2).allSatisfy(\.isNumber) else { return }
+                context.assumingMemoryBound(to: Interfaces.self).pointee[key] = (received, sent)
+            }, output)
         }
-        guard ok != 0 else { time = nil; return nil }
-        return update(counters, at: ProcessInfo.processInfo.systemUptime)
+        let rates = sampler.update(ok != 0 ? counters : [:], at: ProcessInfo.processInfo.systemUptime)
+        return rates.map { Rate(down: $0.input, up: $0.output) }
+    }
+}
+
+struct DiskActivitySampler {
+    private var sampler = ByteRateSampler<UInt64>()
+
+    mutating func read() -> (read: Double, write: Double)? {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOBlockStorageDriverClass),
+                                           &iterator) == KERN_SUCCESS else {
+            sampler = ByteRateSampler()
+            return nil
+        }
+        defer { IOObjectRelease(iterator) }
+        var counters: [UInt64: ByteRateSampler<UInt64>.Counts] = [:]
+        while case let service = IOIteratorNext(iterator), service != IO_OBJECT_NULL {
+            defer { IOObjectRelease(service) }
+            var id: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS,
+                  let stats = IORegistryEntryCreateCFProperty(service, kIOBlockStorageDriverStatisticsKey as CFString,
+                                                              nil, 0)?.takeRetainedValue() as? [String: NSNumber],
+                  let read = stats[kIOBlockStorageDriverStatisticsBytesReadKey],
+                  let write = stats[kIOBlockStorageDriverStatisticsBytesWrittenKey] else { continue }
+            counters[id] = (read.uint64Value, write.uint64Value)
+        }
+        return sampler.update(counters, at: ProcessInfo.processInfo.systemUptime).map { ($0.input, $0.output) }
+    }
+}
+
+// Each series has its own timestamps. Menu-only updates can be slower than panel updates.
+struct Trend {
+    struct Point {
+        let time: TimeInterval
+        let primary: Double?
+        let secondary: Double?
+    }
+    static let duration: TimeInterval = 60
+    private(set) var points: [Point] = []
+
+    mutating func append(_ primary: Double?, _ secondary: Double? = nil, at time: TimeInterval) {
+        if let last = points.last, last.time > time { points.removeAll(keepingCapacity: true) }
+        points.removeAll { time - $0.time > Self.duration }
+        // Coalesce nearby foreground and background ticks at visibility changes.
+        if let last = points.last, time - last.time < 0.5 { points.removeLast() }
+        points.append(Point(time: time, primary: primary, secondary: secondary))
+    }
+
+    var primaryPeak: Double? { points.compactMap(\.primary).max() }
+    var secondaryPeak: Double? { points.compactMap(\.secondary).max() }
+}
+
+struct MonitorHistory {
+    var cpu = Trend()
+    var memory = Trend()
+    var disk = Trend()
+    var network = Trend()
+
+    var rate: Rate? {
+        guard let up = network.points.last?.primary, let down = network.points.last?.secondary else { return nil }
+        return Rate(down: down, up: up)
     }
 }
 
@@ -99,10 +195,18 @@ enum RankingScope: String {
     }
 }
 
+struct AppProcess: Identifiable {
+    let id: Int32
+    let start: UInt64
+    let bytes: UInt64
+}
+
 struct AppUsage: Identifiable {
     let path: String
     var bytes: UInt64
     var cpuPercent: Double?
+    var processes: [AppProcess] = []
+    var transferRate: Rate?
     var id: String { path }
     var name: String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }
 }
@@ -142,6 +246,7 @@ struct AppUsageSampler {
                 if let path = sample.app {
                     var group = groups[path] ?? AppUsage(path: path, bytes: 0)
                     group.bytes += usage.footprint
+                    group.processes.append(AppProcess(id: pid, start: usage.start_ticks, bytes: usage.footprint))
                     if let timestamp, now > timestamp {
                         let old = previous[pid]?.usage
                         var delta: UInt64?
@@ -179,10 +284,11 @@ struct AppUsageSampler {
 }
 
 func speed(_ value: Double?) -> String {
-    guard let value else { return "—" }
-    if value < 1000 { return String(format: "%.0f B/s", value) }
-    if value < 1_000_000 { return String(format: "%.0f KB/s", value / 1000) }
-    return String(format: "%.1f MB/s", value / 1_000_000)
+    guard let value, value.isFinite, value >= 0 else { return "—" }
+    if value.rounded() < 1000 { return String(format: "%.0f B/s", value) }
+    if (value / 1000).rounded() < 1000 { return String(format: "%.0f KB/s", value / 1000) }
+    if value < 999_950_000 { return String(format: "%.1f MB/s", value / 1_000_000) }
+    return String(format: "%.2f GB/s", value / 1_000_000_000)
 }
 
 struct CPUSampler {

@@ -36,7 +36,7 @@ struct VisiblePanel {
             guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                   let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
                   let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"],
-                  w.intValue == 340, h.intValue > 200,
+                  w.intValue == 382, h.intValue > 200,
                   let number = window[kCGWindowNumber as String] as? NSNumber else { continue }
             let frame = CGRect(x: x.doubleValue, y: y.doubleValue, width: w.doubleValue, height: h.doubleValue)
             return Self(id: number.uint32Value, frame: frame)

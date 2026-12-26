@@ -2,15 +2,19 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <math.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <net/route.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
+#include <util.h>
 
 // AppleSMC user-client parameter ABI. Only key metadata and key reads are issued.
 typedef struct {
@@ -58,7 +62,6 @@ double sensor_value(const char *name) {
 // Optional read-only IOHID temperature source for M1. Resolve the private
 // entry points once so missing symbols do not prevent the app from launching.
 double m1_cpu_temperature(void) {
-#if defined(__arm64__)
     typedef CFTypeRef (*CreateClient)(CFAllocatorRef);
     typedef int (*SetMatching)(CFTypeRef, CFDictionaryRef);
     typedef CFArrayRef (*CopyServices)(CFTypeRef);
@@ -122,7 +125,6 @@ double m1_cpu_temperature(void) {
     }
     CFRelease(services);
     if (valid) return sum / (double)valid;
-#endif
     return NAN;
 }
 
@@ -146,6 +148,32 @@ int network_counters(NetVisitor visit, void *context) {
     }
     free(buffer);
     return 1;
+}
+
+// A terminal keeps nettop line-buffered, avoids its busy loop on stdin EOF and
+// sends SIGHUP if the monitor exits. Request process byte deltas only, no endpoints.
+int start_network_usage(int *output_fd) {
+    char *const args[] = {"nettop", "-P", "-n", "-x", "-d", "-s", "2", "-L", "0",
+                          "-J", "bytes_in,bytes_out", NULL};
+    char *const env[] = {"LC_ALL=C", "PATH=/usr/bin:/bin", NULL};
+    sigset_t empty;
+    sigemptyset(&empty);
+    struct sigaction action = {.sa_handler = SIG_DFL};
+    int fd = -1;
+    pid_t child = forkpty(&fd, NULL, NULL, NULL);
+    if (child == 0) {
+        // Only async-signal-safe operations between fork and exec.
+        sigaction(SIGHUP, &action, NULL);
+        sigaction(SIGTERM, &action, NULL);
+        sigprocmask(SIG_SETMASK, &empty, NULL);
+        execve("/usr/bin/nettop", args, env);
+        _exit(127);
+    }
+    if (child < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    *output_fd = fd;
+    return child;
 }
 
 void process_samples(ProcessVisitor visit, void *context) {
@@ -179,4 +207,31 @@ int cpu_counts(CPUCounts *out) {
     *out = (CPUCounts){load.cpu_ticks[CPU_STATE_USER], load.cpu_ticks[CPU_STATE_SYSTEM],
                        load.cpu_ticks[CPU_STATE_NICE], load.cpu_ticks[CPU_STATE_IDLE]};
     return 1;
+}
+
+// Exclude file-backed caches and purgeable pages. Count compressed memory
+// at its actual physical size, not at the original uncompressed size.
+int memory_used(uint64_t *bytes) {
+    vm_statistics64_data_t vm = {0};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    host_t host = mach_host_self();
+    kern_return_t rc = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count);
+    mach_port_deallocate(mach_task_self(), host);
+    if (rc != KERN_SUCCESS || count < HOST_VM_INFO64_COUNT) return 0;
+    uint64_t pages = (uint64_t)vm.wire_count + vm.compressor_page_count;
+    if (vm.internal_page_count > vm.purgeable_count)
+        pages += vm.internal_page_count - vm.purgeable_count;
+    *bytes = pages * vm_kernel_page_size;
+    return 1;
+}
+
+// The application list may have changed while a confirmation is on screen.
+int same_user_process(int pid, uint64_t start_ticks) {
+    struct proc_bsdshortinfo info = {0};
+    struct rusage_info_v0 usage = {0};
+    return pid > 1 && pid != getpid() && start_ticks != 0 &&
+        proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info)) == sizeof(info) &&
+        info.pbsi_uid == geteuid() &&
+        proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&usage) == 0 &&
+        usage.ri_proc_start_abstime == start_ticks;
 }
