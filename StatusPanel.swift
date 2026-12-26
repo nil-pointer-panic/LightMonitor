@@ -34,7 +34,7 @@ final class StatusPanel: NSPanel {
 
     init(state: PanelState) {
         super.init(contentRect: NSRect(origin: .zero, size: Self.preferredSize),
-                   styleMask: [.borderless], backing: .buffered, defer: false)
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let preference = PanelAppearancePreference { [weak self] in self?.appearance = $0 }
         contentView = PanelSurfaceView(frame: NSRect(origin: .zero, size: Self.preferredSize),
                                        content: PanelContent(state: state, appearancePreference: preference))
@@ -54,9 +54,8 @@ final class StatusPanel: NSPanel {
         guard let window = button.window, window.screen != nil else { return }
         anchorButton = button
         reposition()
-        // A menu-bar click can leave the previous app active. Request focus
-        // only after this explicit click, not during startup or sampling.
-        NSApp.activate()
+        // Take key focus directly. Waiting for app activation can leave the
+        // glass inactive until the first click inside the panel.
         makeKeyAndOrderFront(nil)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationDeactivated),
                                                name: NSApplication.didResignActiveNotification, object: NSApp)
