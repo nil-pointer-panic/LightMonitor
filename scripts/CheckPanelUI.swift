@@ -1,5 +1,6 @@
 // Run against the built app on a macOS runner with a graphical session.
 import AppKit
+import ApplicationServices
 import CoreGraphics
 
 struct CheckFailure: LocalizedError {
@@ -24,6 +25,28 @@ func waitFor<T>(_ description: String, _ read: () -> T?) throws -> T {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     } while Date() < deadline
     throw CheckFailure("Timed out waiting for " + description)
+}
+
+// The panel can be clamped to the edge of the screen. Its midpoint then
+// misses the status item, so locate the app's own button before clicking.
+func statusItemCenter(pid: pid_t) -> CGPoint? {
+    func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+    let app = AXUIElementCreateApplication(pid)
+    guard let bar = attribute(app, kAXExtrasMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+          let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement],
+          items.count == 1, let button = items.first,
+          let position = attribute(button, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+          let size = attribute(button, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+    var origin = CGPoint.zero
+    var dimensions = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
+          dimensions.width > 0, dimensions.height > 0 else { return nil }
+    return CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
 }
 
 struct VisiblePanel {
@@ -92,9 +115,12 @@ func check(_ appURL: URL) throws {
         }
         return nil
     }
-    panel.click(x: panel.frame.width / 2, y: -18)
+    print("Panel frame: \(panel.frame), accessibility: \(AXIsProcessTrusted())")
+    let button = try waitFor("LightMonitor status item") { statusItemCenter(pid: app.processIdentifier) }
+    print("Status item center: \(button)")
+    panel.click(x: button.x - panel.frame.minX, y: button.y - panel.frame.minY)
     _ = try waitFor("menu-bar click to close the panel") { VisiblePanel.find(pid: app.processIdentifier) == nil ? true : nil }
-    panel.click(x: panel.frame.width / 2, y: -18)
+    panel.click(x: button.x - panel.frame.minX, y: button.y - panel.frame.minY)
     let reopened = try waitFor("menu-bar click to reopen the panel") { VisiblePanel.find(pid: app.processIdentifier) }
     let automatic = try reopened.checkCornersAndReadDarkMode()
     for expectedDark in [true, false, automatic] {
