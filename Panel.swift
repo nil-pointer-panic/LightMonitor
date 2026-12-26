@@ -89,6 +89,11 @@ struct PanelPalette {
     var surface: Color {
         isDark ? Color(red: 0.076, green: 0.085, blue: 0.105) : .white
     }
+    var glassTint: Color { surface.opacity(isDark ? 0.65 : 0.56) }
+    var glassEdge: LinearGradient {
+        LinearGradient(colors: [.white.opacity(isDark ? 0.42 : 0.9), .white.opacity(0.15), .black.opacity(0.14)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
     var quiet: Color {
         isDark ? Color(red: 0.79, green: 0.81, blue: 0.85) : Color(red: 0.30, green: 0.32, blue: 0.36)
     }
@@ -99,6 +104,18 @@ struct PanelPalette {
     var rule: Color { foreground.opacity(isDark ? 0.105 : 0.075) }
     var stripe: Color { controlAccent.opacity(isDark ? 0.05 : 0.035) }
     var tile: Color { Color.white.opacity(isDark ? 0.07 : 0.22) }
+
+    // Dark cards need their own contrast when the glass sits over a bright window.
+    var cardAccent: Color { isDark ? Color(red: 0.63, green: 0.83, blue: 1) : controlAccent }
+    var cardDetail: Color { isDark ? Color(red: 0.87, green: 0.90, blue: 0.94) : quiet }
+    var cardBorder: Color { isDark ? .white.opacity(0.24) : rule }
+    func cardFill(selected: Bool) -> Color {
+        if !isDark { return selected ? controlAccent.opacity(0.11) : tile }
+        return selected
+            ? Color(red: 0.06, green: 0.15, blue: 0.26).opacity(0.72)
+            : Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.62)
+    }
+
     var amber: Color {
         isDark ? Color(red: 1.0, green: 0.69, blue: 0.13) : Color(red: 0.57, green: 0.36, blue: 0.04)
     }
@@ -300,6 +317,7 @@ let monitorPanelShape = RoundedRectangle(cornerRadius: monitorPanelCornerRadius,
 
 struct PanelContent: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     let state: PanelState
@@ -319,14 +337,25 @@ struct PanelContent: View {
     private var panelBackground: some View {
         if reduceTransparency {
             monitorPanelShape.fill(palette.surface)
-        } else {
-            // Let the system control glass tint and contrast without a fixed color wash.
+        } else if contrast == .increased {
             Color.clear.glassEffect(.regular, in: monitorPanelShape)
+        } else {
+            // Blur the clear glass alone. Extend it past the outline so the
+            // blur doesn't leave a transparent strip around the panel.
+            let radius: CGFloat = 5.5
+            Color.clear.glassEffect(.clear, in: Rectangle())
+                .blur(radius: radius)
+                .padding(-2 * radius)
+                .clipShape(monitorPanelShape)
+                .overlay(monitorPanelShape.fill(palette.glassTint))
+                .overlay(monitorPanelShape.strokeBorder(palette.glassEdge, lineWidth: 0.75))
         }
     }
 }
 
 struct MonitorPanel: View {
+    private static let buildSuffix = (Bundle.main.object(forInfoDictionaryKey: "LightMonitorBuildLabel") as? String)
+        .map { "（\($0)）" } ?? ""
     @Environment(\.colorScheme) private var colorScheme
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @StateObject private var updater = UpdateChecker()
@@ -417,7 +446,7 @@ struct MonitorPanel: View {
                     .font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 if let version = updater.installedVersionText {
-                    Text(verbatim: version)
+                    Text(verbatim: version + Self.buildSuffix)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.quiet)
                         .lineLimit(1)
@@ -520,12 +549,13 @@ struct MonitorPanel: View {
 
     private func metricCard(_ metric: PanelMetric, _ label: String, _ value: String = "", _ detail: String = "") -> some View {
         let selected = state.metric == metric
+        let shape = RoundedRectangle(cornerRadius: 10)
         return Button { state.metric = metric } label: {
             VStack(spacing: 4) {
                 HStack(spacing: 4) {
                     if metric == .memory { Circle().fill(palette.pressure(state.pressure)).frame(width: 6, height: 6) }
                     Text(label).font(.system(size: 11, weight: .medium))
-                }.foregroundStyle(selected ? palette.controlAccent : palette.quiet)
+                }.foregroundStyle(selected ? palette.cardAccent : palette.cardDetail)
                 if metric == .network {
                     VStack(alignment: .leading, spacing: 5) {
                         networkSpeed(state.rate?.up, upload: true)
@@ -533,15 +563,16 @@ struct MonitorPanel: View {
                     }.frame(height: 44)
                 } else {
                     Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
-                        .foregroundStyle(selected ? palette.controlAccent : palette.foreground)
-                    Text(detail).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(palette.quiet)
+                        .foregroundStyle(selected ? palette.cardAccent : palette.foreground)
+                    Text(detail).font(.system(size: 10.5, weight: palette.isDark ? .medium : .regular))
+                        .monospacedDigit().foregroundStyle(palette.cardDetail)
                 }
             }
             .lineLimit(1).minimumScaleFactor(0.78)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity).frame(height: 78)
-            .background(selected ? palette.controlAccent.opacity(0.11) : palette.tile, in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? palette.controlAccent : palette.rule, lineWidth: selected ? 1 : 0.5) }
+            .background(palette.cardFill(selected: selected), in: shape)
+            .overlay { shape.strokeBorder(selected ? palette.cardAccent : palette.cardBorder, lineWidth: selected ? 1 : 0.5) }
             .contentShape(Rectangle())
         }.accessibilityAddTraits(selected ? .isSelected : [])
          .accessibilityHint("查看" + metric.chartLabel + "趋势")

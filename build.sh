@@ -1,9 +1,14 @@
 #!/bin/zsh
 set -eu
 cd -- "${0:A:h}"
+buildLabel=""
+case "${1:-}" in
+    --development) buildLabel="开发版"; shift ;;
+    --test)        buildLabel="测试版"; shift ;;
+esac
 destination=${1:-"$PWD/build/LightMonitor.app"}
 if (( $# > 1 )) || [[ "$destination" != *.app ]]; then
-    echo "Usage: $0 [destination.app]" >&2
+    echo "Usage: $0 [--development|--test] [destination.app]" >&2
     exit 2
 fi
 
@@ -28,6 +33,10 @@ fi
 mv "$scratch/LightMonitor" "$destination/Contents/MacOS/LightMonitor"
 
 cp Info.plist "$destination/Contents/Info.plist"
+if [[ -n "$buildLabel" ]]; then
+    # Keep the numeric version used for updates separate from the panel label.
+    plutil -insert LightMonitorBuildLabel -string "$buildLabel" "$destination/Contents/Info.plist"
+fi
 mkdir -p "$destination/Contents/Resources"
 cp Resources/AppIcon.icns "$destination/Contents/Resources/AppIcon.icns"
 if [[ -f UpdatePublicKey.txt ]]; then
