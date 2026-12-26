@@ -36,7 +36,7 @@ struct VisiblePanel {
             guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                   let bounds = window[kCGWindowBounds as String] as? [String: NSNumber],
                   let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"],
-                  w.intValue == 340, h.intValue > 200,
+                  w.intValue == 382, h.intValue > 200,
                   let number = window[kCGWindowNumber as String] as? NSNumber else { continue }
             let frame = CGRect(x: x.doubleValue, y: y.doubleValue, width: w.doubleValue, height: h.doubleValue)
             return Self(id: number.uint32Value, frame: frame)
@@ -77,7 +77,11 @@ struct VisiblePanel {
 }
 
 func check(_ appURL: URL) throws {
-    try run("/usr/bin/open", [appURL.path])
+    // Keep the panel midpoint over the status item even when the panel is
+    // clamped to the right edge. This launch-only layout is 207 pt wide,
+    // exceeding half the panel width plus its screen margin (191 + 4 pt).
+    let metrics = "(cpu,network,memory,temperature,fans,disk,pressure)"
+    try run("/usr/bin/open", [appURL.path, "--args", "-menuMetrics", metrics, "-menuMetricOrder", metrics])
     let app = try waitFor("LightMonitor to launch") {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == appURL && $0.isFinishedLaunching }
     }
@@ -92,6 +96,7 @@ func check(_ appURL: URL) throws {
         }
         return nil
     }
+    print("Panel frame: \(panel.frame)")
     panel.click(x: panel.frame.width / 2, y: -18)
     _ = try waitFor("menu-bar click to close the panel") { VisiblePanel.find(pid: app.processIdentifier) == nil ? true : nil }
     panel.click(x: panel.frame.width / 2, y: -18)

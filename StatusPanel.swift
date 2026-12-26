@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// Own the window outline here. Every content layer, including legacy blur, is inside it.
+// Clip the hosting view and its glass material to the same window outline.
 private final class PanelSurfaceView: NSView {
     init(frame: NSRect, content: PanelContent) {
         super.init(frame: frame)
@@ -11,16 +11,6 @@ private final class PanelSurfaceView: NSView {
         layer?.masksToBounds = true
         // The window server skips fully transparent pixels when routing mouse events.
         layer?.backgroundColor = CGColor(gray: 0.5, alpha: 0.025)
-
-        if !supportsLiquidGlassPanel {
-            let blur = NSVisualEffectView(frame: bounds)
-            blur.autoresizingMask = [.width, .height]
-            blur.material = .popover
-            blur.blendingMode = .behindWindow
-            blur.state = .active
-            blur.setAccessibilityElement(false)
-            addSubview(blur)
-        }
 
         let host = NSHostingView(rootView: content)
         host.sizingOptions = []
@@ -37,7 +27,7 @@ final class StatusPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
 
-    private static let preferredSize = NSSize(width: 340, height: 550)
+    private static let preferredSize = NSSize(width: 382, height: 550)
     private weak var anchorButton: NSStatusBarButton?
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -70,8 +60,8 @@ final class StatusPanel: NSPanel {
         makeKeyAndOrderFront(nil)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationDeactivated),
                                                name: NSApplication.didResignActiveNotification, object: NSApp)
-        NotificationCenter.default.addObserver(self, selector: #selector(reposition), name: NSWindow.didMoveNotification, object: window)
-        NotificationCenter.default.addObserver(self, selector: #selector(reposition), name: NSWindow.didResizeNotification, object: window)
+        // Keep this presentation still while editing. A single status-item width
+        // change can move its window twice. Re-anchor on next open or screen change.
         NotificationCenter.default.addObserver(self, selector: #selector(reposition), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -100,8 +90,8 @@ final class StatusPanel: NSPanel {
         let panelFrame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
         if frame != panelFrame {
             setFrame(panelFrame, display: true)
+            invalidateShadow()
         }
-        invalidateShadow()
     }
 
     @objc private func spaceChanged() { close() }
@@ -111,8 +101,6 @@ final class StatusPanel: NSPanel {
         if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor); self.globalMonitor = nil }
         NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: NSApp)
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: anchorButton?.window)
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: anchorButton?.window)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         anchorButton = nil

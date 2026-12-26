@@ -60,9 +60,7 @@ final class UpdateChecker: ObservableObject {
     private static let cachedNoticeKey = "cachedUpdateNotice"
     private static let dismissedTagKey = "dismissedUpdateNoticeTag"
 
-    private var installedVersionText: String? {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    }
+    let installedVersionText = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -164,7 +162,7 @@ final class UpdateChecker: ObservableObject {
     private func signedUpdate(_ release: GitHubRelease) -> AvailableUpdate? {
         guard let key = UpdateInstaller.publicKey(), UpdateInstaller.canInstallHere() else { return nil }
         let version = String(release.tag_name.dropFirst())
-        let name = "LightMonitor-\(version)-macOS-universal.zip"
+        let name = "LightMonitor-\(version)-macOS-arm64.zip"
         let signatureName = name + ".sig"
         guard let archive = release.assets.first(where: { $0.name == name }),
               archive.size > 0, archive.size <= UpdateSignature.maxArchiveBytes,

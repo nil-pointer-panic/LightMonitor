@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build macOS Universal
+    name: Build macOS 26 arm64
     if: >-
       github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))
     outputs:
@@ -28,6 +28,9 @@ jobs:
 
       - name: Test update signature
         run: ./scripts/update-signing.sh self-test
+
+      - name: Test monitor sampling, card layout and uninstall watcher
+        run: ./scripts/check-monitor.sh
 
       - name: Build and package
         id: package
@@ -53,12 +56,15 @@ jobs:
               exit 1
             fi
           fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test -s "docs/releases/$version.md"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
           app="build/LightMonitor.app"
-          ./build.sh "$app" universal
+          ./build.sh "$app"
           mkdir -p dist
-          ditto -c -k --keepParent "$app" "dist/LightMonitor-$version-macOS-universal.zip"
+          ditto -c -k --keepParent "$app" "dist/LightMonitor-$version-macOS-arm64.zip"
 
       - name: Check panel appearance and corners
         if: github.event_name == 'pull_request'
@@ -67,30 +73,18 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v5
         with:
-          name: macos-universal
+          name: macos-arm64
           path: dist/*.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-
-  check-frosted-panel:
-    name: Check macOS 15 frosted panel
-    if: github.event_name == 'pull_request'
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - run: ./build.sh
-      - run: xcrun swift scripts/CheckPanelUI.swift "$PWD/build/LightMonitor.app"
 
   release:
     name: Publish GitHub Release
     if: >-
       github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')))
     needs: build
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 10
     permissions:
       contents: write
@@ -103,7 +97,7 @@ jobs:
       - name: Download build artifact
         uses: actions/download-artifact@v5
         with:
-          name: macos-universal
+          name: macos-arm64
           path: dist
 
       - name: Sign update archive
@@ -113,7 +107,7 @@ jobs:
           version: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          archive="dist/LightMonitor-$version-macOS-universal.zip"
+          archive="dist/LightMonitor-$version-macOS-arm64.zip"
           if [[ ! -f UpdatePublicKey.txt || -z "$LIGHTMONITOR_UPDATE_PRIVATE_KEY" ]]; then
             echo "::error::Configure the update public key and private key secret before releasing."
             exit 1
@@ -128,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$version"
-          archive="dist/LightMonitor-$version-macOS-universal.zip"
+          archive="dist/LightMonitor-$version-macOS-arm64.zip"
           test -s "$archive"
           test -s "$archive.sig"
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
@@ -148,4 +142,4 @@ jobs:
             --verify-tag \
             --title "LightMonitor $version" \
             --generate-notes \
-            --notes '下载 macOS 通用版 ZIP，支持 Apple 芯片和 Intel Mac（macOS 14+）。本应用使用 ad-hoc 签名，未经 Apple 公证。'
+            --notes-file "docs/releases/$version.md"
