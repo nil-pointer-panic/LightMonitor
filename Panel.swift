@@ -416,6 +416,12 @@ struct MonitorPanel: View {
                 Text("系统监控")
                     .font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
+                if let version = updater.installedVersionText {
+                    Text(verbatim: version)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.quiet)
+                        .lineLimit(1)
+                }
             } else {
                 Button { state.page = .system; state.selectedApp = nil } label: {
                     Label("返回监控", systemImage: "chevron.left")

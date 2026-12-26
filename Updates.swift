@@ -60,9 +60,7 @@ final class UpdateChecker: ObservableObject {
     private static let cachedNoticeKey = "cachedUpdateNotice"
     private static let dismissedTagKey = "dismissedUpdateNoticeTag"
 
-    private var installedVersionText: String? {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    }
+    let installedVersionText = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

@@ -6,7 +6,7 @@
 
 1. 双击下载的 ZIP 文件解压，将「LightMonitor.app」拖入「应用程序」文件夹。
    从旧版升级时，先退出正在运行的 LightMonitor 或「轻监控」，再替换旧应用，避免保留两份。
-2. 从「应用程序」打开「LightMonitor」，点击菜单栏读数即可展开面板。
+2. 从「应用程序」打开「LightMonitor」，点击菜单栏读数即可展开面板。「系统监控」标题旁显示当前版本号。
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
