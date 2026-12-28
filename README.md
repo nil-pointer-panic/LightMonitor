@@ -10,7 +10,7 @@
 
 首次打开时若系统提示无法验证开发者，请参阅[发布说明](https://github.com/nil-pointer-panic/LightMonitor/releases/latest)。
 
-## 1.1.2 主要功能
+## 1.1.3 主要功能
 
 - **总览**　四张卡片默认依次为 CPU、内存、网速、磁盘。点击卡片或图下方的同名按钮，一起切换最近一分钟的曲线和下方的排行。展开面板时先显示已有读数，点击菜单栏图标或切换卡片都不会额外采样。
 - **拖动卡片**　按住任意卡片左右拖动，松手后自动保存顺序。下方的切换按钮会同步排序，当前选中的图表和菜单栏图标顺序保持不变。右键点击卡片也可向前、向后移动或恢复默认顺序。
@@ -45,7 +45,9 @@
 
 从 1.0.x 升级至 1.1.0 或更高版本时，旧版无法识别新的安装包名。确认设备符合上方系统要求后，通过「前往下载」或上方链接手动安装一次以 `macOS-arm64.zip` 结尾的更新包。
 
-点击面板底部的「检查更新」可查询 GitHub 最新正式版本。1.1.0 起，发现具有有效更新签名的 arm64 新版时，可点击单独一行的「安装更新」按钮，下载并验证更新包后自动退出、替换并重启应用。已发现的新版会持续提示，重开面板或重启应用仍会显示。点「×」关闭该版本的提醒，发现更高版本时再提示。旧版在新版确认启动前保留；替换或打开应用失败时尝试恢复旧版。启动未确认时保留备份，供手动恢复。
+点击面板底部的「检查更新」可查询 GitHub 最新正式版本。优先通过已登录的 GitHub CLI（`/opt/homebrew/bin/gh` 或 `/usr/local/bin/gh`）查询，LightMonitor 不读取或保存令牌。未安装、未登录或查询失败时自动匿名查询。点击底部「官网」可直接打开 [GitHub Releases](https://github.com/nil-pointer-panic/LightMonitor/releases/latest) 手动下载，无需等待检查成功。
+
+1.1.0 起，发现具有有效更新签名的 arm64 新版时，可点击单独一行的「安装更新」按钮，下载并验证更新包后自动退出、替换并重启应用。已发现的新版会持续提示，重开面板或重启应用仍会显示。点「×」关闭该版本的提醒，发现更高版本时再提示。旧版在新版确认启动前保留；替换或打开应用失败时尝试恢复旧版。启动未确认时保留备份，供手动恢复。
 
 应用须位于 `/Applications` 或 `~/Applications` 且当前用户具有写入权限。旧版、未配置更新公钥的本地构建、不含签名的版本或权限不足时，仍提供「前往下载」入口。签名验证失败时拒绝安装，不移除系统安全隔离属性，也不申请管理员权限。
 
@@ -68,13 +70,13 @@ open "build/LightMonitor.app"
 
 [GitHub Actions](https://github.com/nil-pointer-panic/LightMonitor/actions) 会在提交指向 main 的 PR 时构建 arm64 ZIP，供测试下载，也可在 Actions 页面手动运行构建。正式 Release 由版本 Tag 或符合下文规则的主干发布提交触发。
 
-发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.1.2），递增 `CFBundleVersion`，并在 `docs/releases/1.1.2.md` 中记录本次更新。PR 构建通过后，使用 `release: v1.1.2` 作为合并提交标题，GitHub Actions 会自动签名、创建 Tag 并发布。也可以在合入 main 后手动推送对应的 Tag。
+发布前更新 `Info.plist` 的 `CFBundleShortVersionString`（例如 1.1.3），递增 `CFBundleVersion`，并在 `docs/releases/1.1.3.md` 中记录本次更新。PR 构建通过后，使用 `release: v1.1.3` 作为合并提交标题，GitHub Actions 会自动签名、创建 Tag 并发布。也可以在合入 main 后手动推送对应的 Tag。
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag v1.1.2
-git push origin v1.1.2
+git tag v1.1.3
+git push origin v1.1.3
 ```
 
 工作流会核对 Tag 与应用版本一致，确认可执行文件仅包含 arm64 架构，执行 ad-hoc 签名并生成 `LightMonitor-X.Y.Z-macOS-arm64.zip`，然后使用 Ed25519 私钥生成独立的 `.zip.sig` 更新签名，最后上传到 GitHub Release。应用尚未经过 Apple 公证。

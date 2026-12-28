@@ -38,6 +38,57 @@ struct GitHubRelease: Codable {
     }
 }
 
+enum ReleaseLookup {
+    static let endpoint = "/repos/nil-pointer-panic/LightMonitor/releases/latest"
+
+    // Finder-launched apps usually lack Homebrew's PATH. Let gh handle credentials.
+    static func viaCLI(paths: [String] = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]) -> GitHubRelease? {
+        guard let path = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = ["api", "--hostname", "github.com", endpoint]
+        var environment = ProcessInfo.processInfo.environment
+        environment["GH_PROMPT_DISABLED"] = "1"
+        environment["GH_NO_UPDATE_NOTIFIER"] = "1"
+        environment["GH_DEBUG"] = nil
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        do { try process.run() } catch { return nil }
+        let timeout = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 6, execute: timeout)
+        defer { timeout.cancel() }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+              let release = try? JSONDecoder().decode(GitHubRelease.self, from: data),
+              release.officialVersion != nil else { return nil }
+        return release
+    }
+
+    struct HTTPFailure: Error { let status: Int }
+
+    static func latest(cli: @escaping @Sendable () -> GitHubRelease? = { viaCLI() },
+                       session: URLSession = .shared) async throws -> GitHubRelease {
+        if let release = await Task.detached(priority: .utility, operation: cli).value {
+            return release
+        }
+        var request = URLRequest(url: URL(string: "https://api.github.com" + endpoint)!)
+        request.timeoutInterval = 15
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("LightMonitor", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else { throw HTTPFailure(status: http.statusCode) }
+        return try JSONDecoder().decode(GitHubRelease.self, from: data)
+    }
+}
+
 private struct AvailableUpdate {
     let version: String
     let archiveURL: URL
@@ -123,20 +174,7 @@ final class UpdateChecker: ObservableObject {
         Task { [self] in
             defer { checking = false }
             do {
-                var request = URLRequest(url: URL(string: "https://api.github.com/repos/nil-pointer-panic/LightMonitor/releases/latest")!)
-                request.timeoutInterval = 15
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-                request.setValue("LightMonitor", forHTTPHeaderField: "User-Agent")
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                guard http.statusCode == 200 else {
-                    if http.statusCode == 404 { message = "GitHub 暂无正式版本" }
-                    else if http.statusCode == 403 || http.statusCode == 429 { message = "检查过于频繁，请稍后重试" }
-                    else { message = "检查失败，请稍后重试" }
-                    return
-                }
-                let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+                let release = try await ReleaseLookup.latest()
                 guard let latest = release.officialVersion,
                       let currentText = installedVersionText, let current = ReleaseVersion(currentText) else {
                     message = "版本信息无法识别，请稍后重试"
@@ -153,8 +191,14 @@ final class UpdateChecker: ObservableObject {
                     clearNotice()
                     briefStatus("当前已是最新版本（" + currentText + "）")
                 }
+            } catch let error as ReleaseLookup.HTTPFailure {
+                switch error.status {
+                case 404: message = "GitHub 暂无正式版本，可前往官网下载"
+                case 403, 429: message = "检查受限，请稍后重试或前往官网下载"
+                default: message = "检查失败，请稍后重试或前往官网下载"
+                }
             } catch {
-                message = "检查失败，请检查网络后重试"
+                message = "检查失败，请检查网络或前往官网下载"
             }
         }
     }
