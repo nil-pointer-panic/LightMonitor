@@ -8,3 +8,7 @@ xcrun swiftc -target "$target" -module-cache-path work/checks/cache -import-objc
     Sampling.swift AppTraffic.swift PanelLayout.swift MenuSpeed.swift Disk.swift AppInventory.swift Uninstall.swift \
     scripts/CheckMonitor.swift scripts/CheckUninstall.swift work/checks/Metrics.o -o work/checks/monitor
 work/checks/monitor
+
+xcrun swiftc -target "$target" -module-cache-path work/checks/cache \
+    UpdateSignature.swift UpdateInstaller.swift Updates.swift scripts/CheckReleaseLookup.swift -o work/checks/lookup
+work/checks/lookup

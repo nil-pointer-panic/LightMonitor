@@ -441,6 +441,10 @@ struct MonitorPanel: View {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
                 }.foregroundStyle(palette.controlAccent)
                 Spacer()
+                Button("官网") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/nil-pointer-panic/LightMonitor/releases/latest")!)
+                }.foregroundStyle(palette.controlAccent).help("在 GitHub 下载最新正式版")
+                Spacer()
                 Button(updater.checking ? "检查中…" : "检查更新") { updater.check() }
                     .foregroundStyle(palette.controlAccent)
                     .disabled(updater.checking || updater.installing)
