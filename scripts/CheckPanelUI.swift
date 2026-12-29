@@ -78,7 +78,51 @@ struct VisiblePanel {
             return color.greenComponent
         }
         // Empty header space and the left padding inside the memory segment.
-        return try (green(x: frame.width / 2, y: 19), green(x: 64, y: 266))
+        return try (green(x: 129, y: 19), green(x: 64, y: 266))
+    }
+}
+
+func output(_ tool: String, _ arguments: [String]) -> String {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: tool)
+    task.arguments = arguments
+    let pipe = Pipe()
+    task.standardOutput = pipe
+    do { try task.run() } catch { fatalError("Cannot run " + tool) }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    precondition(task.terminationStatus == 0 || (tool == "/usr/bin/pgrep" && task.terminationStatus == 1))
+    return String(decoding: data, as: UTF8.self)
+}
+
+func children(_ pid: pid_t) -> [pid_t] {
+    output("/usr/bin/pgrep", ["-P", String(pid), "-x", "nettop"]).split(whereSeparator: \.isWhitespace)
+        .compactMap { Int32($0) }
+}
+
+func usage(_ pid: pid_t) -> (time: Double, rss: Double) {
+    let fields = output("/bin/ps", ["-p", String(pid), "-o", "time=,rss="]).split(whereSeparator: \.isWhitespace)
+    precondition(fields.count == 2)
+    let cpu = fields[0].split(separator: ":").reduce(0.0) { $0 * 60 + Double($1)! }
+    return (cpu, Double(fields[1])! / 1024)
+}
+
+func measure(_ label: String, _ pid: pid_t, child: pid_t? = nil) throws {
+    Thread.sleep(forTimeInterval: 5)
+    let pids = [pid] + (child.map { [$0] } ?? [])
+    let before = pids.map(usage)
+    let start = ProcessInfo.processInfo.systemUptime
+    for _ in 0..<6 {
+        Thread.sleep(forTimeInterval: 2)
+        guard children(pid) == Array(pids.dropFirst()) else { throw CheckFailure("Unexpected nettop count in " + label) }
+    }
+    let elapsed = ProcessInfo.processInfo.systemUptime - start
+    for (i, id) in pids.enumerated() {
+        let now = usage(id)
+        let cpu = (now.time - before[i].time) * 100 / elapsed
+        print(String(format: "RESOURCE %@ %@ (%.1fs): %.2f%% of one core, RSS %.1f -> %.1f MiB", label,
+                     i == 0 ? "app" : "nettop", elapsed, cpu, before[i].rss, now.rss))
+        if cpu > 5 { throw CheckFailure("Persistent high idle CPU for " + label) }
     }
 }
 
@@ -98,6 +142,8 @@ func check(_ appURL: URL) throws {
     print("Panel frame: \(panel.frame)")
     panel.click(x: panel.frame.width / 2, y: -18)
     _ = try waitFor("menu-bar click to close the panel") { VisiblePanel.find(pid: app.processIdentifier) == nil ? true : nil }
+    let pid = app.processIdentifier
+    try measure("closed-all-menu-metrics", pid)
     panel.click(x: panel.frame.width / 2, y: -18)
     let reopened = try waitFor("menu-bar click to reopen the panel") { VisiblePanel.find(pid: app.processIdentifier) }
     let initial = try reopened.checkCornersAndReadColors()
@@ -111,14 +157,51 @@ func check(_ appURL: URL) throws {
         throw CheckFailure("Glass tint changed after the first selection")
     }
     let automatic = initial.surface < 0.5
-    for expectedDark in [true, false, automatic] {
+    func capture(_ name: String) throws {
+        try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(reopened.id), "work/" + name + ".png"])
+    }
+    reopened.click(x: 53, y: 84)
+    Thread.sleep(forTimeInterval: 5)
+    for (index, expectedDark) in [true, false, automatic].enumerated() {
         reopened.click(x: reopened.frame.width - 30, y: 19)
+        if index < 2 { try capture(index == 0 ? "monitor-panel-dark" : "monitor-panel") }
         for x in [48, reopened.frame.width - 95] as [CGFloat] {
             reopened.click(x: x, y: reopened.frame.height - 17)
             guard try (reopened.checkCornersAndReadColors().surface < 0.5) == expectedDark else {
                 throw CheckFailure("Appearance mismatch after theme and footer clicks")
             }
         }
+    }
+    reopened.click(x: 318, y: 19)
+    reopened.click(x: -24, y: 160)
+    guard VisiblePanel.find(pid: pid) != nil else { throw CheckFailure("Pinned panel dismissed") }
+    reopened.click(x: 318, y: 19)
+    reopened.click(x: -24, y: 160)
+    _ = try waitFor("unpinned outside click") { VisiblePanel.find(pid: pid) == nil ? true : nil }
+    try run("/usr/bin/open", [appURL.path])
+    let records = try waitFor("records window") { VisiblePanel.find(pid: pid) }
+    records.click(x: 250, y: 19)
+    try capture("records")
+    records.click(x: 222, y: 63)
+    records.click(x: 28, y: 99)
+    let child = try waitFor("opt-in nettop") { children(pid).first }
+    records.click(x: 52, y: 19)
+    records.click(x: 231, y: 84)
+    Thread.sleep(forTimeInterval: 5)
+    guard children(pid) == [child] else { throw CheckFailure("Duplicate traffic session") }
+    try capture("network")
+    records.click(x: -24, y: 160)
+    _ = try waitFor("panel close with totals") { VisiblePanel.find(pid: pid) == nil ? true : nil }
+    try measure("closed-with-totals", pid, child: child)
+    try run("/usr/bin/open", [appURL.path])
+    let final = try waitFor("reopen with totals") { VisiblePanel.find(pid: pid) }
+    final.click(x: 250, y: 19)
+    final.click(x: 28, y: 99)
+    _ = try waitFor("nettop exit on disable") { children(pid).isEmpty ? true : nil }
+    print("Pin, unpin, shared traffic session and child teardown passed.")
+    if FileManager.default.fileExists(atPath: "dist") {
+        try run("/usr/bin/zip", ["-j", "dist/panel-previews.zip", "work/monitor-panel.png",
+                                "work/monitor-panel-dark.png", "work/network.png", "work/records.png"])
     }
 }
 

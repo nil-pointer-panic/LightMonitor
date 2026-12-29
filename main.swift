@@ -119,6 +119,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 self.updateTimers()
                 self.updateTraffic()
+                self.publishRecords()
             }
         }
         state.clearRecords = { [weak self] traffic in
@@ -302,6 +303,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.trafficMonitor?.stop()
                 self.trafficMonitor = nil
                 self.retryAfter = self.lastTraffic + 30
+                DispatchQueue.main.async {
+                    self.state.trafficFailed = true
+                    self.state.traffic = .unavailable
+                }
             } else if case .ready(let rows) = report, self.collectTraffic {
                 self.ledger.add(rows)
             }
@@ -311,6 +316,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard self.panel.isVisible, self.state.detailDemand == .network else { return }
                 self.state.traffic = report
             }
+        }
+        DispatchQueue.main.async {
+            self.state.trafficFailed = false
+            if case .unavailable = self.state.traffic { self.state.traffic = .waiting }
         }
         monitor.detailed = demand == .network
         trafficMonitor = monitor

@@ -11,7 +11,8 @@ struct RecordsView: View {
             HStack {
                 Toggle(state.showTotals ? "持续统计应用流量" : "记录持续高负载",
                        isOn: state.showTotals ? $state.collectTraffic : $state.recordLoad)
-                    .toggleStyle(.switch).controlSize(.small)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                Text(state.showTotals ? "持续统计应用流量" : "记录持续高负载")
                 Spacer()
                 Button("清空") { state.clearRecords?(state.showTotals) }
                     .foregroundStyle(palette.controlAccent)
@@ -26,7 +27,7 @@ struct RecordsView: View {
              .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
             if state.showTotals {
-                if state.trafficFailed {
+                if state.collectTraffic && state.trafficFailed {
                     Text("暂时无法读取流量，将自动重试").foregroundStyle(palette.amber).font(.caption)
                 }
                 if state.totals.isEmpty {

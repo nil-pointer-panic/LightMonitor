@@ -243,9 +243,10 @@ func capacity(_ size: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: size, countStyle: .decimal)
 }
 
-private enum HistoryWindow: Double, CaseIterable {
+private enum HistoryWindow: Int, CaseIterable {
     case minute = 60, five = 300, quarter = 900, hour = 3600
-    var title: String { self == .hour ? "1时" : "\(Int(rawValue) / 60)分" }
+    var duration: TimeInterval { Double(rawValue) }
+    var title: String { self == .hour ? "1小时" : "\(rawValue / 60)分" }
 }
 
 private enum ProcessorChart: String {
@@ -287,7 +288,7 @@ private struct TrendChart: View {
     }
 
     var body: some View {
-        let samples = series.recent(window.rawValue, endingAt: history.end)
+        let samples = series.recent(window.duration, endingAt: history.end)
         let peak = samples.lazy.compactMap(\.primary).max()
         let second = samples.lazy.compactMap(\.secondary).max()
         let autoScale = dual || (metric == .cpu && processor != .load)
@@ -344,7 +345,7 @@ private struct TrendChart: View {
                         // Break the line when sampling paused, e.g. while the panel was closed.
                         if let previous, point.time - previous > 6 { stroke() }
                         previous = point.time
-                        let x = 2 + (1 - (end - point.time) / window.rawValue) * (size.width - 4)
+                        let x = 2 + (1 - (end - point.time) / window.duration) * (size.width - 4)
                         let y = 2 + height * (1 - min(1, max(0, value / ceiling)))
                         segment.append(CGPoint(x: x, y: y))
                     }
@@ -359,7 +360,7 @@ private struct TrendChart: View {
                     Text(metric == .cpu && processor != .load ? "暂无传感器读数" : "等待采样…")
                         .font(.caption).foregroundStyle(palette.quiet).allowsHitTesting(false)
                 } else {
-                    ChartCursor(samples: samples, end: history.end, duration: window.rawValue, palette: palette) { point in
+                    ChartCursor(samples: samples, end: history.end, duration: window.duration, palette: palette) { point in
                         if dual {
                             return (metric == .network ? "上传 " : "读取 ") + value(point.primary)
                                 + (metric == .network ? "   下载 " : "   写入 ") + value(point.secondary)
@@ -860,7 +861,7 @@ struct MonitorPanel: View {
                 HStack {
                     Label("应用累计流量", systemImage: "chart.bar")
                     Spacer()
-                    Text(state.collectTraffic ? "记录中" : "未开启")
+                    Text(state.collectTraffic ? (state.trafficFailed ? "等待重试" : "记录中") : "未开启")
                     Image(systemName: "chevron.right")
                 }.contentShape(Rectangle())
             }.font(.caption).foregroundStyle(palette.controlAccent)
@@ -874,7 +875,7 @@ struct MonitorPanel: View {
             case .waiting:
                 Text("正在采样应用网速…").foregroundStyle(palette.quiet).padding(.vertical, 12)
             case .unavailable:
-                Text("暂时无法读取应用网速，切回网速页可重试。")
+                Text("暂时无法读取应用网速，将自动重试。")
                     .foregroundStyle(palette.quiet).padding(.vertical, 12)
             case .ready(let rows):
                 if rows.isEmpty {
