@@ -54,7 +54,7 @@ struct VisiblePanel {
         Thread.sleep(forTimeInterval: 0.4)
     }
 
-    func checkCornersAndReadColors() throws -> (surface: CGFloat, memoryTab: CGFloat) {
+    func checkCornersAndReadColors() throws -> (surface: CGFloat, memoryTab: CGFloat, pin: CGFloat) {
         let png = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: png) }
         try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(id), png.path])
@@ -78,7 +78,7 @@ struct VisiblePanel {
             return color.greenComponent
         }
         // Empty header space and the left padding inside the memory segment.
-        return try (green(x: 129, y: 19), green(x: 64, y: 266))
+        return try (green(x: 129, y: 19), green(x: 64, y: 266), green(x: 308, y: 12))
     }
 }
 
@@ -158,7 +158,8 @@ func check(_ appURL: URL) throws {
     }
     let automatic = initial.surface < 0.5
     func capture(_ name: String) throws {
-        try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(reopened.id), "work/" + name + ".png"])
+        guard let live = VisiblePanel.find(pid: pid) else { throw CheckFailure("Missing " + name) }
+        try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(live.id), "work/" + name + ".png"])
     }
     reopened.click(x: 53, y: 84)
     Thread.sleep(forTimeInterval: 5)
@@ -172,10 +173,28 @@ func check(_ appURL: URL) throws {
             }
         }
     }
+    // Target a real window, not the desktop wallpaper (which can invoke Show Desktop).
+    _ = NSApplication.shared
+    let outside = NSPanel(contentRect: NSRect(x: reopened.frame.minX - 48,
+                       y: CGDisplayBounds(CGMainDisplayID()).height - reopened.frame.minY - 180,
+                       width: 40, height: 40), styleMask: [.borderless, .nonactivatingPanel],
+                       backing: .buffered, defer: false)
+    outside.level = .floating
+    outside.orderFrontRegardless()
+    defer { outside.orderOut(nil) }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+    let off = try reopened.checkCornersAndReadColors().pin
     reopened.click(x: 318, y: 19)
+    let on = try reopened.checkCornersAndReadColors().pin
+    print("Pin off/on:", off, on)
+    guard abs(off - on) > 0.08 else { throw CheckFailure("Pin color unchanged") }
     reopened.click(x: -24, y: 160)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
     guard VisiblePanel.find(pid: pid) != nil else { throw CheckFailure("Pinned panel dismissed") }
     reopened.click(x: 318, y: 19)
+    let unpinned = try reopened.checkCornersAndReadColors().pin
+    print("Pin released:", unpinned)
+    guard abs(off - unpinned) < 0.06 else { throw CheckFailure("Could not toggle pin off") }
     reopened.click(x: -24, y: 160)
     _ = try waitFor("unpinned outside click") { VisiblePanel.find(pid: pid) == nil ? true : nil }
     try run("/usr/bin/open", [appURL.path])
