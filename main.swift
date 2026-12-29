@@ -53,6 +53,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var fastTimerRunning = false
     private var backgroundTimerRunning = false
     private var trafficMonitor: AppTrafficMonitor?
+    private var collectTraffic = false
+    private var recordLoad = false
+    private var ledger = TrafficLedger()
+    private var recorder = LoadRecorder()
+    private var incidentUsage = AppUsageSampler()
+    private var lastTraffic: TimeInterval = 0
+    private var retryAfter: TimeInterval = 0
     private var network = NetworkSampler()
     private var diskActivity = DiskActivitySampler()
     private var cpu = CPUSampler()
@@ -80,7 +87,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             if self.bar.length != layout.width { self.bar.length = layout.width }
             self.showStatus()
-            self.queue.async { self.menu = layout }
+            self.queue.async { self.menu = layout; self.updateTimers() }
         }
         panel.delegate = self
         state.detailChanged = { [weak self] in self?.updateDemand() }
@@ -93,6 +100,39 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.configureWatcher(enabled: enabled)
         }
         configureWatcher(enabled: defaults.bool(forKey: "uninstallWatcherEnabled"))
+        collectTraffic = state.collectTraffic
+        recordLoad = state.recordLoad
+        state.configureRecords = { [weak self] traffic, load in
+            guard let self else { return }
+            defaults.set(traffic, forKey: "collectTraffic")
+            defaults.set(load, forKey: "recordLoad")
+            self.queue.async {
+                if self.collectTraffic != traffic {
+                    self.collectTraffic = traffic
+                    self.ledger.skipPartial = traffic && self.trafficMonitor != nil
+                    self.retryAfter = 0
+                }
+                if self.recordLoad != load {
+                    self.recordLoad = load
+                    self.recorder.reset()
+                    self.incidentUsage = AppUsageSampler()
+                }
+                self.updateTimers()
+                self.updateTraffic()
+            }
+        }
+        state.clearRecords = { [weak self] traffic in
+            guard let self else { return }
+            self.queue.async {
+                if traffic {
+                    self.ledger = TrafficLedger(skipPartial: self.trafficMonitor != nil)
+                } else {
+                    self.recorder = LoadRecorder()
+                    self.incidentUsage = AppUsageSampler()
+                }
+                self.publishRecords()
+            }
+        }
         configureCapacity()
         let background = DispatchSource.makeTimerSource(queue: queue)
         background.setEventHandler { [weak self] in
@@ -109,7 +149,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.timer = timer
         timer.resume()
-        queue.async { self.updateTimers(initial: true) }
+        queue.async { self.updateTimers(initial: true); self.updateTraffic() }
         UpdateInstaller.markLaunchReady()
     }
 
@@ -124,10 +164,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {
                 timer?.schedule(deadline: .distantFuture)
                 network = NetworkSampler()
-                DispatchQueue.main.async { self.history.network = Trend() }
+                DispatchQueue.main.async { self.history.network.append(nil, at: Date.timeIntervalSinceReferenceDate) }
             }
         }
-        let background = menu.items.contains { $0 != .network && $0 != .disk }
+        let background = recordLoad || collectTraffic || menu.items.contains { $0 != .network && $0 != .disk }
         if background != backgroundTimerRunning {
             backgroundTimerRunning = background
             if background {
@@ -161,6 +201,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pendingOpen = nil
         guard !panel.isVisible, let button = bar.button, let window = button.window else { return }
         state.metrics = snapshot
+        history.end = Date.timeIntervalSinceReferenceDate
         state.history = history
         guard panel.present(at: button) else {
             // Only wait for placement on an early reopen. Coalesce the initial
@@ -189,6 +230,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.resetDetailSampling(to: .none)
             self.updateTimers()
         }
+        state.pinned = false
         state.selectedApp = nil
         state.page = .system
         // Start the next menu-bar presentation at the top, without resetting updater state.
@@ -212,18 +254,73 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func resetDetailSampling(to requested: DetailDemand) {
         demand = requested
         // Returning to the overview needs a new baseline, not a rate averaged over a pause.
-        if requested == .none { diskActivity = DiskActivitySampler() }
+        if requested == .none || requested == .records { diskActivity = DiskActivitySampler() }
         appUsage = AppUsageSampler()
         cpuRankingSampledAt = nil
         hasCPUBaseline = false
-        trafficMonitor?.stop()
-        trafficMonitor = nil
+        updateTraffic()
+        if requested == .records { publishRecords() }
+    }
+
+    private func publishRecords() {
+        guard demand == .records else { return }
+        let totals = ledger.ranked
+        let events = recorder.events
+        let failed = collectTraffic && trafficMonitor == nil
+        DispatchQueue.main.async {
+            guard self.panel.isVisible, self.state.page == .records else { return }
+            self.state.totals = totals
+            self.state.events = events
+            self.state.trafficFailed = failed
+        }
+    }
+
+    // Confined to the serial sampling queue. Never run a second nettop for totals.
+    private func updateTraffic() {
+        guard collectTraffic || demand == .network else {
+            trafficMonitor?.stop()
+            trafficMonitor = nil
+            retryAfter = 0
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let monitor = trafficMonitor {
+            if now - lastTraffic < 25 {
+                monitor.detailed = demand == .network
+                return
+            }
+            monitor.stop()
+            trafficMonitor = nil
+        }
+        guard now >= retryAfter else { return }
+        lastTraffic = now
+        ledger.skipPartial = false // fresh sessions already drop their cumulative first report
+        let monitor = AppTrafficMonitor(queue: queue) { [weak self] report in
+            guard let self else { return }
+            self.lastTraffic = ProcessInfo.processInfo.systemUptime
+            if case .unavailable = report {
+                self.trafficMonitor?.stop()
+                self.trafficMonitor = nil
+                self.retryAfter = self.lastTraffic + 30
+            } else if case .ready(let rows) = report, self.collectTraffic {
+                self.ledger.add(rows)
+            }
+            if self.demand == .records { self.publishRecords() }
+            guard self.demand == .network else { return }
+            DispatchQueue.main.async {
+                guard self.panel.isVisible, self.state.detailDemand == .network else { return }
+                self.state.traffic = report
+            }
+        }
+        monitor.detailed = demand == .network
+        trafficMonitor = monitor
+        monitor.start()
     }
 
     // Only the periodic sample calls this. A click changes demand, never counters.
     private func details() {
         switch demand {
-        case .none:
+        case .none, .records:
             return
         case .disk:
             DispatchQueue.main.async {
@@ -240,15 +337,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.state.memoryApps = apps
             }
         case .network:
-            guard trafficMonitor == nil else { return }
-            let monitor = AppTrafficMonitor(queue: queue) { [weak self] report in
-                DispatchQueue.main.async {
-                    guard let self, self.panel.isVisible, self.state.detailDemand == .network else { return }
-                    self.state.traffic = report
-                }
-            }
-            trafficMonitor = monitor
-            monitor.start()
+            return // updateTraffic maintains the shared session.
         }
     }
 
@@ -267,26 +356,36 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func sample(networkDue: Bool, metricsDue: Bool) {
         let time = Date.timeIntervalSinceReferenceDate
-        let cpuDue = metricsDue && (detailsOpen || menu.items.contains(.cpu))
+        let cpuDue = metricsDue && (detailsOpen || recordLoad || menu.items.contains(.cpu))
         let memoryDue = metricsDue && (detailsOpen || menu.items.contains(.memory))
-        let diskDue = metricsDue && detailsOpen && demand != .none
+        let diskDue = metricsDue && detailsOpen && demand != .none && demand != .records
+        let temperature = metricsDue && (detailsOpen || menu.items.contains(.temperature))
+        let fans = metricsDue && (detailsOpen || menu.items.contains(.fans))
         let rate = networkDue ? network.read() : nil
         let activity = diskDue ? diskActivity.read() : nil
         if metricsDue {
             if cpuDue { latest.cpu = cpu.read() }
-            if detailsOpen || menu.items.contains(.pressure) {
+            if detailsOpen || recordLoad || menu.items.contains(.pressure) {
                 latest.pressure = Pressure(rawValue: pressureLevel() ?? 0) ?? .unknown
             }
             if memoryDue {
                 latest.memory = MemoryUsage.read(includeSwap: detailsOpen)
             }
-            let temperature = detailsOpen || menu.items.contains(.temperature)
-            let fans = detailsOpen || menu.items.contains(.fans)
+            if collectTraffic || demand == .network { updateTraffic() }
+            if recordLoad {
+                let changed = recorder.sample(cpu: latest.cpu, pressure: latest.pressure, at: time) {
+                    self.incidentUsage.read(cpuRanking: false)
+                }
+                if changed { publishRecords() }
+            }
             if temperature || fans { latest.hardware = Hardware.read(temperature: temperature, fans: fans) }
         }
         let metrics = latest
         DispatchQueue.main.async {
             self.snapshot = metrics
+            self.history.end = time
+            if temperature { self.history.temperature.append(metrics.hardware?.temperature, at: time) }
+            if fans { self.history.fans.append(metrics.hardware?.fans?.compactMap { $0 }.max(), at: time) }
             if cpuDue { self.history.cpu.append(metrics.cpu, at: time) }
             if memoryDue { self.history.memory.append(metrics.memory?.percent, at: time) }
             if diskDue { self.history.disk.append(activity?.read, activity?.write, at: time) }

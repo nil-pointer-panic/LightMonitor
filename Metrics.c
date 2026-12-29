@@ -176,6 +176,19 @@ int start_network_usage(int *output_fd) {
     return child;
 }
 
+int visit_process(int pid, ProcessVisitor visit, void *context) {
+    struct proc_bsdshortinfo info = {0};
+    if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) return 0;
+    char path[PROC_PIDPATHINFO_MAXSIZE] = "";
+    proc_pidpath(pid, path, sizeof(path));
+    struct rusage_info_v0 usage = {0};
+    int ok = proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&usage) == 0;
+    ProcessUsage sample = {usage.ri_phys_footprint, usage.ri_user_time + usage.ri_system_time,
+                           usage.ri_proc_start_abstime, ok};
+    visit(pid, info.pbsi_ppid, path, sample, context);
+    return info.pbsi_ppid;
+}
+
 void process_samples(ProcessVisitor visit, void *context) {
     int count = proc_listallpids(NULL, 0);
     if (count <= 0) return;
@@ -184,15 +197,7 @@ void process_samples(ProcessVisitor visit, void *context) {
     if (!pids) return;
     count = proc_listallpids(pids, capacity * (int)sizeof(*pids));
     for (int i = 0; i < count && i < capacity; ++i) {
-        struct proc_bsdshortinfo info = {0};
-        if (proc_pidinfo(pids[i], PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) continue;
-        char path[PROC_PIDPATHINFO_MAXSIZE] = "";
-        proc_pidpath(pids[i], path, sizeof(path));
-        struct rusage_info_v0 usage = {0};
-        int ok = proc_pid_rusage(pids[i], RUSAGE_INFO_V0, (rusage_info_t *)&usage) == 0;
-        ProcessUsage sample = {usage.ri_phys_footprint, usage.ri_user_time + usage.ri_system_time,
-                               usage.ri_proc_start_abstime, ok};
-        visit(pids[i], info.pbsi_ppid, path, sample, context);
+        visit_process(pids[i], visit, context);
     }
     free(pids);
 }

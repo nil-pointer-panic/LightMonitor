@@ -38,6 +38,8 @@ struct AppTraffic: Identifiable {
     let name: String
     let app: AppUsage?
     let rate: Rate
+    let sent: UInt64
+    let received: UInt64
 }
 
 struct AppTrafficSampler {
@@ -47,7 +49,7 @@ struct AppTrafficSampler {
     // The first nettop report is cumulative, even in delta mode. Keep the
     // last displayed ranking until a full interval has elapsed on re-entry.
     mutating func update(_ output: String, at now: TimeInterval,
-                         apps: () -> [AppUsage]) -> TrafficReport? {
+                         apps: ([Int32]) -> [AppUsage]) -> TrafficReport? {
         // A busy system may pause between complete lines of a report. Ignore
         // an isolated continuation without disturbing the next timed sample.
         guard let samples = ProcessTraffic.parse(output) else {
@@ -61,7 +63,7 @@ struct AppTrafficSampler {
         let seconds = now - last
         guard (0.5...6).contains(seconds) else { return .waiting }
         guard !samples.isEmpty else { return .ready([]) }
-        return .ready(grouped(samples, apps: apps(), seconds: seconds))
+        return .ready(grouped(samples, apps: apps(Array(samples.keys)), seconds: seconds))
     }
 
     // Use the same application and parent-process attribution as the CPU table.
@@ -70,19 +72,19 @@ struct AppTrafficSampler {
         var pending = samples
         var rows: [AppTraffic] = []
         for app in apps {
-            var up = 0.0, down = 0.0
+            var up: UInt64 = 0, down: UInt64 = 0
             for process in app.processes {
                 guard let bytes = pending.removeValue(forKey: process.id) else { continue }
-                up += Double(bytes.sent)
-                down += Double(bytes.received)
+                up += bytes.sent
+                down += bytes.received
             }
             guard up > 0 || down > 0 else { continue }
-            let rate = Rate(down: down / seconds, up: up / seconds)
-            rows.append(AppTraffic(id: app.id, name: app.name, app: app, rate: rate))
+            let rate = Rate(down: Double(down) / seconds, up: Double(up) / seconds)
+            rows.append(AppTraffic(id: app.id, name: app.name, app: app, rate: rate, sent: up, received: down))
         }
         for (pid, bytes) in pending {
             let rate = Rate(down: Double(bytes.received) / seconds, up: Double(bytes.sent) / seconds)
-            rows.append(AppTraffic(id: "PID \(pid)", name: bytes.name, app: nil, rate: rate))
+            rows.append(AppTraffic(id: "PID \(pid)", name: bytes.name, app: nil, rate: rate, sent: bytes.sent, received: bytes.received))
         }
         return rows
     }
@@ -109,10 +111,11 @@ enum TrafficReport {
     case waiting, unavailable, ready([AppTraffic])
 }
 
-// One short-lived session per visible network page, confined to the sampling
+// A shared session for visible network rankings and opt-in totals on the sampling
 // queue. The system supplies deltas, so no extra polling timer is necessary.
 final class AppTrafficMonitor {
     private let queue: DispatchQueue
+    var detailed = false
     private var source: DispatchSourceRead?
     private var pending: DispatchWorkItem?
     private var buffer = Data()
@@ -172,7 +175,7 @@ final class AppTrafficMonitor {
         // mapping PIDs to apps, keeping the 2 s update intervals separate.
         pending?.cancel()
         guard buffer.last == 0x0a else { return }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = Date.timeIntervalSinceReferenceDate
         let item = DispatchWorkItem { [weak self] in self?.consume(at: now) }
         pending = item
         queue.asyncAfter(deadline: .now() + .milliseconds(80), execute: item)
@@ -183,9 +186,9 @@ final class AppTrafficMonitor {
         pending = nil
         let output = String(decoding: buffer, as: UTF8.self)
         buffer.removeAll(keepingCapacity: true)
-        let report = sampler.update(output, at: now) {
+        let report = sampler.update(output, at: now) { pids in
             var usage = AppUsageSampler()
-            return usage.read(cpuRanking: false)
+            return usage.read(cpuRanking: false, active: detailed ? nil : pids)
         }
         if case .unavailable = report { stop() }
         if let report { publish(report) }

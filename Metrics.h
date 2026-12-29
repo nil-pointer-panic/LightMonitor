@@ -10,6 +10,7 @@ typedef struct {
     int readable;
 } ProcessUsage;
 typedef void (*ProcessVisitor)(int, int, const char *, ProcessUsage, void *);
+int visit_process(int pid, ProcessVisitor visitor, void *context);
 void process_samples(ProcessVisitor visitor, void *context);
 
 typedef struct { uint32_t user, system, nice, idle; } CPUCounts;
