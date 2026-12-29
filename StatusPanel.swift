@@ -28,11 +28,13 @@ final class StatusPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { close() }
 
     private static let preferredSize = NSSize(width: 382, height: 550)
+    private let state: PanelState
     private weak var anchorButton: NSStatusBarButton?
     private var localMonitor: Any?
     private var globalMonitor: Any?
 
     init(state: PanelState) {
+        self.state = state
         super.init(contentRect: NSRect(origin: .zero, size: Self.preferredSize),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let preference = PanelAppearancePreference { [weak self] in self?.appearance = $0 }
@@ -65,11 +67,11 @@ final class StatusPanel: NSPanel {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
-            if let self, event.window !== self, event.window !== self.anchorButton?.window { self.close() }
+            if let self, !self.state.pinned, event.window !== self, event.window !== self.anchorButton?.window { self.close() }
             return event
         }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
-            guard let self, let button = self.anchorButton, let window = button.window else { return }
+            guard let self, !self.state.pinned, let button = self.anchorButton, let window = button.window else { return }
             // Recent macOS versions deliver a status-item click through a system-owned window.
             let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
             if !anchor.contains(NSEvent.mouseLocation) { self.close() }
@@ -106,7 +108,7 @@ final class StatusPanel: NSPanel {
     }
 
     @objc private func spaceChanged() { close() }
-    @objc private func applicationDeactivated() { close() }
+    @objc private func applicationDeactivated() { if !state.pinned { close() } }
 
     override func close() {
         if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }

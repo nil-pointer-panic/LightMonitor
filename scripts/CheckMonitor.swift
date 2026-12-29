@@ -88,10 +88,10 @@ struct MonitorChecks {
         let a = AppUsage(path: "/Applications/A.app", bytes: 2, processes: [process(10), process(11)])
         let b = AppUsage(path: "/Applications/B.app", bytes: 1, processes: [process(20)])
         var sampler = AppTrafficSampler()
-        let unused: () -> [AppUsage] = { preconditionFailure("Unnecessary process scan") }
+        let unused: ([Int32]) -> [AppUsage] = { _ in preconditionFailure("Unnecessary process scan") }
         precondition(sampler.update(output, at: 0, apps: unused) == nil)
         precondition(sampler.update("Tail.40,600,200,\n", at: 0.2, apps: unused) == nil)
-        guard case .ready(let rows) = sampler.update(output, at: 2, apps: { [b, a] }) else {
+        guard case .ready(let rows) = sampler.update(output, at: 2, apps: { ids in precondition(Set(ids) == Set(samples.keys)); return [b, a] }) else {
             preconditionFailure("Missing traffic ranking")
         }
         let ranked = TrafficSort.total.ranked(rows)
@@ -109,6 +109,19 @@ struct MonitorChecks {
         guard case .unavailable = sampler.update("bad", at: 28, apps: unused) else {
             preconditionFailure("Unsupported report format")
         }
+        var ledger = TrafficLedger()
+        ledger.skipPartial = true
+        ledger.add(rows)
+        precondition(ledger.entries.isEmpty)
+        ledger.add(rows)
+        ledger.add(rows)
+        precondition(ledger.entries[a.id]?.sent == 400 && ledger.entries[a.id]?.received == 1600)
+        let before = ledger.entries.values.reduce(UInt64(0)) { $0 + $1.received }
+        for i in 0..<500 {
+            ledger.add([AppTraffic(id: "PID 777", name: "task\(i)", app: nil, rate: Rate(down: 1, up: 0), sent: 0, received: 2)])
+        }
+        precondition(ledger.entries.count == 257)
+        precondition(ledger.ranked.reduce(UInt64(0)) { $0 + $1.received } == before + 1000)
         print("Network headers, idle and cumulative reports, subprocess grouping, rates and sort orders passed.")
     }
 
@@ -134,18 +147,64 @@ struct MonitorChecks {
             history.network.append(time + 1, time + 2, at: time)
         }
         precondition(history.memory.points.isEmpty)
-        precondition(history.cpu.points.count == 31 && history.cpu.primaryPeak == 80)
+        precondition(history.cpu.points.count == 41 && history.cpu.primaryPeak == 100)
+        let recent = history.cpu.recent(60, endingAt: 80)
+        precondition(recent.count == 31 && recent.first?.primary == 80)
         precondition(history.disk.primaryPeak == 80 && history.disk.secondaryPeak == 40)
         precondition(history.rate == Rate(down: 82, up: 81))
         history.network.append(nil, nil, at: 82)
         precondition(history.rate == nil && history.network.primaryPeak == 81)
-        history.network.append(1, 2, at: 160)
+        history.network.append(1, 2, at: 3800)
         precondition(history.network.points.count == 1)
-        history.network.append(3, 4, at: 160.1)
+        history.network.append(3, 4, at: 3800.1)
         precondition(history.network.points.count == 1 && history.network.primaryPeak == 3)
         history.cpu.append(42, at: 1)
         precondition(history.cpu.points.count == 1 && history.cpu.primaryPeak == 42)
-        print("Counter deltas, hot-plug, reset, missing samples and four one-minute histories passed.")
+        var series = Trend()
+        for tick in 0...43200 { series.append(tick == 43188 ? 100 : 1, at: Double(tick * 2)) }
+        for span in [60, 300, 900, 3600] {
+            let points = series.recent(Double(span), endingAt: 86400)
+            precondition(points.count == span / 2 + 1 && points.compactMap(\.primary).max() == 100)
+            precondition(Trend.nearest(points, at: 86376.2)?.primary == 100)
+        }
+        precondition(series.points.count == 1801)
+        series.append(44, at: 86500)
+        precondition(Trend.nearest(series.points, at: 86450) == nil)
+        precondition(series.recent(60, endingAt: 86700).isEmpty)
+        series.append(nil, at: 86502)
+        precondition(Trend.nearest(series.points, at: 86502) == nil)
+
+        var recorder = LoadRecorder()
+        var scans = 0
+        func tick(_ t: Double, _ cpu: Double?, _ pressure: Pressure) {
+            _ = recorder.sample(cpu: cpu, pressure: pressure, at: t) {
+                scans += 1
+                return [AppUsage(path: "/Test.app", bytes: 2048, cpuPercent: 80)]
+            }
+        }
+        for t in 0...100 { tick(Double(t), 30, .normal) }
+        precondition(scans == 0)
+        tick(102, 95, .warning)
+        tick(104, 70, .normal)
+        precondition(scans == 0)
+        tick(106, 96, .critical)
+        tick(111, 95, .warning)
+        tick(125, 95, .critical)
+        precondition(recorder.events.isEmpty)
+        tick(130, 95, .warning)
+        tick(135, 98, .critical)
+        tick(140, 98, .critical)
+        precondition(recorder.events.count == 2 && scans == 3)
+        precondition(recorder.events.allSatisfy { $0.apps.first?.contains("Test") == true })
+        for i in 0...30 {
+            let t = Double(150 + i * 20)
+            tick(t, nil, .normal)
+            tick(t + 5, nil, .warning)
+            tick(t + 10, nil, .warning)
+            tick(t + 15, nil, .warning)
+        }
+        precondition(recorder.events.count == 20)
+        print("24h bounded history, four windows, gaps, peaks, traffic totals, scan budget and incident deduplication passed.")
     }
 
     static func checkWatcher() throws {

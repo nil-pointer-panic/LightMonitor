@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-enum DetailDemand { case none, cpu, memory, network, disk }
-enum Page { case system, residue, menu, application }
+enum DetailDemand { case none, cpu, memory, network, disk, records }
+enum Page { case system, residue, menu, application, records }
 
 final class PanelState: ObservableObject {
     @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
@@ -12,10 +12,24 @@ final class PanelState: ObservableObject {
             if cards != oldValue { UserDefaults.standard.set(cards.items.map(\.rawValue), forKey: CardLayout.key) }
         }
     }
+    @Published var pinned = false
+    @Published var collectTraffic = UserDefaults.standard.bool(forKey: "collectTraffic") {
+        didSet { configureRecords?(collectTraffic, recordLoad) }
+    }
+    @Published var recordLoad = UserDefaults.standard.bool(forKey: "recordLoad") {
+        didSet { configureRecords?(collectTraffic, recordLoad) }
+    }
+    @Published var trafficFailed = false
+    @Published var totals: [TrafficTotal] = []
+    @Published var events: [LoadEvent] = []
+    @Published var showTotals = false
+    var configureRecords: ((Bool, Bool) -> Void)?
+    var clearRecords: ((Bool) -> Void)?
     @Published var scrollSession: UInt = 0
     var detailChanged: (() -> Void)?
     var detailDemand: DetailDemand {
         switch (page, metric) {
+        case (.records, _): return .records
         case (.system, .cpu): return .cpu
         case (.system, .memory): return .memory
         case (.system, .network): return .network
@@ -229,44 +243,76 @@ func capacity(_ size: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: size, countStyle: .decimal)
 }
 
+private enum HistoryWindow: Int, CaseIterable {
+    case minute = 60, five = 300, quarter = 900, hour = 3600
+    var duration: TimeInterval { Double(rawValue) }
+    var title: String { self == .hour ? "1小时" : "\(rawValue / 60)分" }
+}
+
+private enum ProcessorChart: String {
+    case load = "CPU", temperature = "温度", fan = "风扇"
+}
+
 private struct TrendChart: View {
     let metric: PanelMetric
     let history: MonitorHistory
+    let window: HistoryWindow
     let palette: PanelPalette
+    @State private var processor = ProcessorChart.load
 
-    private var trend: Trend {
+    private var series: Trend {
         switch metric {
-        case .cpu: return history.cpu
+        case .cpu:
+            switch processor {
+            case .load: return history.cpu
+            case .temperature: return history.temperature
+            case .fan: return history.fans
+            }
         case .memory: return history.memory
-        case .disk: return history.disk
         case .network: return history.network
+        case .disk: return history.disk
         }
     }
-    private var isPercent: Bool { metric == .cpu || metric == .memory }
-    private var primaryColor: Color { metric == .memory ? palette.success : palette.upload }
+    private var dual: Bool { metric == .network || metric == .disk }
+    private var primaryColor: Color {
+        if metric == .memory { return palette.success }
+        if metric == .cpu && processor == .temperature { return palette.temperature }
+        return palette.upload
+    }
+    private func value(_ number: Double?) -> String {
+        guard let number else { return "—" }
+        if dual { return speed(number) }
+        if metric == .cpu && processor == .fan { return String(format: "%.0f RPM", number) }
+        if metric == .cpu && processor == .temperature { return String(format: "%.1f°C", number) }
+        return String(format: "%.1f%%", number)
+    }
 
     var body: some View {
-        let series = trend
-        let peak = series.primaryPeak
-        let ceiling = isPercent ? 100 : max(1024, peak ?? 0, series.secondaryPeak ?? 0)
-        VStack(spacing: 7) {
-            HStack(spacing: 12) {
-                if isPercent {
-                    legend(metric == .cpu ? "CPU 使用率" : "内存使用率", color: primaryColor)
-                    if let peak {
-                        Text(String(format: "峰值 %.1f%%", peak)).foregroundStyle(palette.quiet)
-                    }
-                } else {
-                    legend(metric == .disk ? "读取" : "上传", color: primaryColor,
-                           value: speed(series.points.last?.primary))
-                    legend(metric == .disk ? "写入" : "下载", color: palette.download,
-                           value: speed(series.points.last?.secondary))
+        let samples = series.recent(window.duration, endingAt: history.end)
+        let peak = samples.lazy.compactMap(\.primary).max()
+        let second = samples.lazy.compactMap(\.secondary).max()
+        let autoScale = dual || (metric == .cpu && processor != .load)
+        let ceiling = autoScale ? max(dual ? 1024 : 1, peak ?? 0, second ?? 0) : 100
+        VStack(spacing: 4) {
+            HStack(spacing: 7) {
+                if metric == .cpu {
+                    PanelSegments(label: "处理器趋势", selection: $processor,
+                                  options: [(.load, "CPU"), (.temperature, "温度"), (.fan, "风扇")])
+                        .controlSize(.small)
+                } else if !dual {
+                    Text("内存使用率").foregroundStyle(primaryColor)
                 }
-                Spacer(minLength: 2)
-                Text("近 1 分钟").foregroundStyle(palette.quiet).font(.system(size: 10))
-            }
-            .font(.system(size: 11, weight: .medium)).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.8)
+                if dual {
+                    Text("峰值").foregroundStyle(palette.quiet)
+                    Text((metric == .disk ? "读取 " : "上传 ") + value(peak)).foregroundStyle(primaryColor)
+                    Text((metric == .disk ? "写入 " : "下载 ") + value(second)).foregroundStyle(palette.download)
+                    Spacer(minLength: 0)
+                } else {
+                    Spacer(minLength: 0)
+                    Text("峰值 " + value(peak)).foregroundStyle(primaryColor)
+                }
+            }.font(.system(size: 11, weight: .medium)).monospacedDigit()
+             .lineLimit(1).minimumScaleFactor(0.8).frame(height: 22)
             Canvas { context, size in
                 let height = size.height - 5
                 var guides = Path()
@@ -275,7 +321,7 @@ private struct TrendChart: View {
                     guides.addLine(to: CGPoint(x: size.width, y: y))
                 }
                 context.stroke(guides, with: .color(palette.rule), lineWidth: 0.5)
-                guard let end = series.points.last?.time else { return }
+                let end = history.end
                 func draw(_ key: KeyPath<Trend.Point, Double?>, color: Color) {
                     var segment: [CGPoint] = []
                     func stroke() {
@@ -294,35 +340,76 @@ private struct TrendChart: View {
                         segment.removeAll(keepingCapacity: true)
                     }
                     var previous: TimeInterval?
-                    for point in series.points {
+                    for point in samples {
                         guard let value = point[keyPath: key] else { stroke(); continue }
                         // Break the line when sampling paused, e.g. while the panel was closed.
                         if let previous, point.time - previous > 6 { stroke() }
                         previous = point.time
-                        let x = 2 + (1 - (end - point.time) / Trend.duration) * (size.width - 4)
+                        let x = 2 + (1 - (end - point.time) / window.duration) * (size.width - 4)
                         let y = 2 + height * (1 - min(1, max(0, value / ceiling)))
                         segment.append(CGPoint(x: x, y: y))
                     }
                     stroke()
                 }
                 draw(\.primary, color: primaryColor)
-                if !isPercent { draw(\.secondary, color: palette.download) }
+                if dual { draw(\.secondary, color: palette.download) }
             }
             .frame(height: 46)
             .overlay {
                 if peak == nil {
-                    Text("等待采样…").font(.caption).foregroundStyle(palette.quiet)
+                    Text(metric == .cpu && processor != .load ? "暂无传感器读数" : "等待采样…")
+                        .font(.caption).foregroundStyle(palette.quiet).allowsHitTesting(false)
+                } else {
+                    ChartCursor(samples: samples, end: history.end, duration: window.duration, palette: palette) { point in
+                        if dual {
+                            return (metric == .network ? "上传 " : "读取 ") + value(point.primary)
+                                + (metric == .network ? "   下载 " : "   写入 ") + value(point.secondary)
+                        }
+                        return (metric == .cpu ? processor.rawValue : "内存") + "  " + value(point.primary)
+                    }
                 }
             }
-            .accessibilityLabel(metric.chartLabel + "，最近一分钟")
-        }.padding(.vertical, 9)
+            .accessibilityLabel((metric == .cpu ? processor.rawValue : metric.chartLabel) + "，最近" + window.title)
+        }.padding(.vertical, 6)
     }
+}
 
-    private func legend(_ title: String, color: Color, value: String? = nil) -> some View {
-        HStack(spacing: 5) {
-            Capsule().fill(color).frame(width: 11, height: 3)
-            Text(title)
-            if let value { Text(value) }
+// Keep mouse events local to this overlay; the plot doesn't re-render on every move.
+private struct ChartCursor: View {
+    let samples: ArraySlice<Trend.Point>
+    let end: TimeInterval
+    let duration: TimeInterval
+    let palette: PanelPalette
+    let describe: (Trend.Point) -> String
+    @State private var fraction: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(1, geometry.size.width - 4)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                if let fraction {
+                    let target = end - duration * (1 - fraction)
+                    let point = Trend.nearest(samples, at: target)
+                    let time = point?.time ?? target
+                    let label = Date(timeIntervalSinceReferenceDate: time).formatted(.dateTime.hour().minute().second())
+                    Rectangle().fill(palette.controlAccent).frame(width: 1)
+                        .offset(x: 2 + width * (1 - (end - time) / duration))
+                    Text(label + "   " + (point.map(describe) ?? "无采样"))
+                        .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(width: geometry.size.width, height: 22)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 5))
+                        .offset(y: -26).allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let position): fraction = min(1, max(0, (position.x - 2) / width))
+                case .ended: fraction = nil
+                }
+            }
         }
     }
 }
@@ -375,6 +462,7 @@ struct MonitorPanel: View {
     @Environment(\.colorScheme) private var colorScheme
     private var palette: PanelPalette { PanelPalette(isDark: colorScheme == .dark) }
     @StateObject private var updater = UpdateChecker()
+    @AppStorage("historyWindow") private var window = HistoryWindow.minute
     @AppStorage("memoryRankingAsPercent") private var memoryAsPercent = false
     @AppStorage("cpuRankingScope") private var cpuRankingScope = RankingScope.topTen
     @AppStorage("memoryRankingScope") private var memoryRankingScope = RankingScope.topTen
@@ -420,7 +508,9 @@ struct MonitorPanel: View {
             } else {
                 Rectangle().fill(palette.rule).frame(height: 1)
                 Group {
-                    if state.page == .menu {
+                    if state.page == .records {
+                        RecordsView(state: state, palette: palette)
+                    } else if state.page == .menu {
                         MenuEditor(state: state, palette: palette)
                     } else if state.page == .application, let app = state.selectedApp {
                         ApplicationDetails(app: app, palette: palette)
@@ -460,13 +550,13 @@ struct MonitorPanel: View {
     }
 
     private var panelHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             if state.page == .system {
                 Text("系统监控")
                     .font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 if let version = updater.installedVersionText {
-                    Text(verbatim: version + Self.buildSuffix)
+                    Text(verbatim: version + Self.buildSuffix).minimumScaleFactor(0.75)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.quiet)
                         .lineLimit(1)
@@ -487,6 +577,12 @@ struct MonitorPanel: View {
                     }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 6)
                      .frame(height: 26).background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
                 }.help("卸载嗅探 · " + state.watcherStatus).accessibilityValue(state.watcherStatus)
+                Button { state.page = .records } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .frame(width: 28, height: 26)
+                        .background(palette.tile, in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(palette.controlAccent)
+                }.help("异常记录与累计流量").accessibilityLabel("异常记录与累计流量")
                 Button { state.page = .menu } label: {
                     Image(systemName: "slider.horizontal.3")
                         .frame(width: 28, height: 26)
@@ -494,9 +590,16 @@ struct MonitorPanel: View {
                         .foregroundStyle(palette.controlAccent)
                 }.accessibilityLabel("自定义菜单栏").help("自定义菜单栏")
             } else {
-                Text(state.page == .menu ? "菜单栏设置" : state.page == .application ? "应用详情" : "卸载嗅探")
+                Text(state.page == .records ? "本次运行记录" : state.page == .menu ? "菜单栏设置" : state.page == .application ? "应用详情" : "卸载嗅探")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.quiet)
             }
+            Button { state.pinned.toggle() } label: {
+                Image(systemName: state.pinned ? "pin.fill" : "pin")
+                    .foregroundStyle(state.pinned ? Color.white : palette.controlAccent)
+                    .frame(width: 28, height: 26)
+                    .background(state.pinned ? Color.accentColor : palette.tile, in: RoundedRectangle(cornerRadius: 7))
+            }.help(state.pinned ? "取消固定" : "固定面板")
+             .accessibilityLabel(state.pinned ? "取消固定" : "固定面板")
             Button(action: appearancePreference.cycle) {
                 Image(systemName: appearancePreference.mode.symbol)
                     .font(.system(size: 14, weight: .medium))
@@ -630,16 +733,19 @@ struct MonitorPanel: View {
                     metricCard(.disk, "磁盘占用", diskPercent, state.volume.map { "可用 " + gb($0.free) } ?? "暂不可读")
                 }
             }.padding(.top, 7)
-            HStack(spacing: 5) {
-                Image(systemName: "fanblades")
-                Text(rpm + (rpm == "无风扇" || rpm == "—" ? "" : " RPM")).monospacedDigit().lineLimit(1)
-                Spacer(minLength: 4)
-                if let swap = state.metrics.memory?.swap {
-                    Text("交换已用 " + (swap == 0 ? "0 MB" : capacity(Int64(swap)))).monospacedDigit()
-                }
-            }.font(.system(size: 11)).foregroundStyle(palette.quiet).padding(.vertical, 9)
+            HStack(spacing: 4) {
+                HStack(spacing: 3) {
+                    Image(systemName: "fanblades")
+                    Text(state.hardware?.fans?.compactMap { $0 }.max().map { String(format: "%.0f RPM", $0) } ?? rpm)
+                }.frame(maxWidth: .infinity, alignment: .leading).help("风扇转速（RPM）：" + rpm)
+                PanelSegments(label: "历史范围", selection: $window,
+                              options: HistoryWindow.allCases.map { ($0, $0.title) }).controlSize(.small)
+                Text(state.metrics.memory?.swap.map { "交换 " + ($0 == 0 ? "0 MB" : capacity(Int64($0))) } ?? "交换 —")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }.font(.system(size: 11)).foregroundStyle(palette.quiet).monospacedDigit()
+             .lineLimit(1).minimumScaleFactor(0.78).frame(height: 31)
             Rectangle().fill(palette.rule).frame(height: 0.5)
-            TrendChart(metric: state.metric, history: state.history, palette: palette)
+            TrendChart(metric: state.metric, history: state.history, window: window, palette: palette)
         }.padding(.horizontal, 14)
     }
 
@@ -748,6 +854,17 @@ struct MonitorPanel: View {
 
     private var networkRanking: some View {
         VStack(spacing: 6) {
+            Button {
+                state.showTotals = true
+                state.page = .records
+            } label: {
+                HStack {
+                    Label("应用累计流量", systemImage: "chart.bar")
+                    Spacer()
+                    Text(state.collectTraffic ? (state.trafficFailed ? "等待重试" : "记录中") : "未开启")
+                    Image(systemName: "chevron.right")
+                }.contentShape(Rectangle())
+            }.font(.caption).foregroundStyle(palette.controlAccent)
             HStack(spacing: 6) {
                 sortHeading(.total, "应用 · 合计").frame(maxWidth: .infinity, alignment: .leading)
                 sortHeading(.upload, "上传").frame(width: speedColumn, alignment: .trailing)
@@ -758,7 +875,7 @@ struct MonitorPanel: View {
             case .waiting:
                 Text("正在采样应用网速…").foregroundStyle(palette.quiet).padding(.vertical, 12)
             case .unavailable:
-                Text("暂时无法读取应用网速，切回网速页可重试。")
+                Text("暂时无法读取应用网速，将自动重试。")
                     .foregroundStyle(palette.quiet).padding(.vertical, 12)
             case .ready(let rows):
                 if rows.isEmpty {
@@ -818,7 +935,7 @@ struct MonitorPanel: View {
     }
 
     private var networkSummary: some View {
-        let samples = state.history.network.points
+        let samples = state.history.network.recent(60, endingAt: state.history.end)
         let upload = samples.compactMap(\.primary)
         let download = samples.compactMap(\.secondary)
         return VStack(spacing: 0) {

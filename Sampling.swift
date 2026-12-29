@@ -157,15 +157,40 @@ struct Trend {
         let primary: Double?
         let secondary: Double?
     }
-    static let duration: TimeInterval = 60
-    private(set) var points: [Point] = []
+    private var storage: [Point] = []
+    private var head = 0
+    var points: ArraySlice<Point> { storage[head...] }
 
     mutating func append(_ primary: Double?, _ secondary: Double? = nil, at time: TimeInterval) {
-        if let last = points.last, last.time > time { points.removeAll(keepingCapacity: true) }
-        points.removeAll { time - $0.time > Self.duration }
-        // Coalesce nearby foreground and background ticks at visibility changes.
-        if let last = points.last, time - last.time < 0.5 { points.removeLast() }
-        points.append(Point(time: time, primary: primary, secondary: secondary))
+        if let last = storage.last, time < last.time { self = Trend() }
+        if let last = storage.last, time - last.time < 0.5 { storage.removeLast() }
+        while head < storage.count && time - storage[head].time > 3600 { head += 1 }
+        if head >= 256 { storage.removeFirst(head); head = 0 }
+        storage.append(Point(time: time, primary: primary, secondary: secondary))
+    }
+
+    static func lowerBound(_ samples: ArraySlice<Point>, _ time: TimeInterval) -> Int {
+        var low = samples.startIndex, high = samples.endIndex
+        while low < high {
+            let mid = (low + high) / 2
+            if samples[mid].time < time { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    func recent(_ duration: TimeInterval, endingAt end: TimeInterval) -> ArraySlice<Point> {
+        let samples = points
+        let start = Self.lowerBound(samples, end - duration)
+        return samples[start..<Self.lowerBound(samples, end.nextUp)]
+    }
+
+    static func nearest(_ samples: ArraySlice<Point>, at time: TimeInterval) -> Point? {
+        let i = lowerBound(samples, time)
+        let before = i > samples.startIndex ? samples[i - 1] : nil
+        let after = i < samples.endIndex ? samples[i] : nil
+        let point = [before, after].compactMap { $0 }.min { abs($0.time - time) < abs($1.time - time) }
+        guard let point, abs(point.time - time) <= 3, point.primary != nil || point.secondary != nil else { return nil }
+        return point
     }
 
     var primaryPeak: Double? { points.compactMap(\.primary).max() }
@@ -177,6 +202,9 @@ struct MonitorHistory {
     var memory = Trend()
     var disk = Trend()
     var network = Trend()
+    var temperature = Trend()
+    var fans = Trend()
+    var end: TimeInterval = 0
 
     var rate: Rate? {
         guard let up = network.points.last?.primary, let down = network.points.last?.secondary else { return nil }
@@ -221,11 +249,11 @@ struct AppUsageSampler {
     private var previous: [Int32: ProcessSample] = [:]
     private var timestamp: UInt64?
 
-    mutating func read(cpuRanking: Bool) -> [AppUsage] {
+    mutating func read(cpuRanking: Bool, active: [Int32]? = nil) -> [AppUsage] {
         var samples: [Int32: ProcessSample] = [:]
         let now = mach_absolute_time()
         withUnsafeMutablePointer(to: &samples) { output in
-            process_samples({ pid, parent, path, usage, context in
+            let visit: ProcessVisitor = { pid, parent, path, usage, context in
                 guard let context else { return }
                 let executable = path.map { String(cString: $0) } ?? ""
                 let root = executable.range(of: ".app/", options: .caseInsensitive).map {
@@ -233,7 +261,20 @@ struct AppUsageSampler {
                 }
                 context.assumingMemoryBound(to: [Int32: ProcessSample].self).pointee[pid] =
                     ProcessSample(parent: parent, app: root, usage: usage)
-            }, output)
+            }
+            if let active {
+                // Background totals only need the ancestry of PIDs with actual traffic.
+                var visited = Set<Int32>()
+                for pid in active {
+                    var next = pid
+                    for _ in 0..<64 {
+                        guard next > 1, visited.insert(next).inserted else { break }
+                        next = visit_process(next, visit, output)
+                    }
+                }
+            } else {
+                process_samples(visit, output)
+            }
         }
         defer { previous = samples; timestamp = now }
         let cores = max(1, ProcessInfo.processInfo.activeProcessorCount)
