@@ -33,70 +33,105 @@ struct TrafficLedger {
     }
 }
 
-struct LoadEvent: Identifiable {
-    let id = UUID()
-    let date: Date
-    let title: String
+struct LoadEvent: Identifiable, Codable {
+    var id = UUID()
+    let kind: String
+    let started: Date
+    let date: Date // first confirmed sustained load
+    var ended: Date?
+    var interrupted = false
+    var peak: Double
     let apps: [String]
+    var title: String {
+        kind == "cpu" ? String(format: "CPU 峰值 %.1f%%", peak) :
+            "内存压力" + (peak >= Double(Pressure.critical.rawValue) ? "紧张" : "偏高")
+    }
+    var duration: TimeInterval? { ended.map { max(0, $0.timeIntervalSince(started)) } }
 }
 
 struct LoadRecorder {
     private var last: TimeInterval?
     private var cpuStart: TimeInterval?
     private var pressureStart: TimeInterval?
+    private var cpuPeak = 0.0
+    private var pressurePeak = 0.0
     private var primed = false
-    private var cpuReported = false
-    private var memoryReported = false
+    private var activeCPU: UUID?
+    private var activeMemory: UUID?
+    private var changes: [LoadEvent] = []
     private(set) var events: [LoadEvent] = []
 
     mutating func reset() {
-        last = nil
-        cpuStart = nil
-        pressureStart = nil
-        cpuReported = false
-        memoryReported = false
-        primed = false
+        if let last { close(activeCPU, at: last, interrupted: true); close(activeMemory, at: last, interrupted: true) }
+        last = nil; cpuStart = nil; pressureStart = nil
+        activeCPU = nil; activeMemory = nil; cpuPeak = 0; pressurePeak = 0; primed = false
     }
 
-    // Take one baseline and one confirmation per sustained CPU episode. A
-    // concurrent pressure event can use the same scan, including its footprints.
+    mutating func drainChanges() -> [LoadEvent] {
+        defer { changes.removeAll(keepingCapacity: true) }
+        return changes
+    }
+
+    private mutating func close(_ id: UUID?, at time: TimeInterval, interrupted: Bool) {
+        guard let id, let index = events.firstIndex(where: { $0.id == id }) else { return }
+        events[index].ended = Date(timeIntervalSinceReferenceDate: time)
+        events[index].interrupted = interrupted
+        changes.append(events[index])
+    }
+
+    private mutating func update(_ id: UUID?, peak: Double) {
+        guard let id, let index = events.firstIndex(where: { $0.id == id }) else { return }
+        events[index].peak = max(events[index].peak, peak)
+    }
+
+    // Two observed snapshots provide a valid CPU baseline. An interrupted
+    // observation is closed at its last known sample, never inferred as recovery.
     mutating func sample(cpu: Double?, pressure: Pressure, at time: TimeInterval,
                          read: () -> [AppUsage]) -> Bool {
-        if let last, time <= last || time - last > 7 { reset() }
+        let before = changes.count
+        if let last, time <= last || time - last > 8 { reset() }
+        let previous = last
         last = time
-        if (cpu ?? 0) >= 85 {
-            if cpuStart == nil { cpuStart = time }
+        if let cpu, cpu >= 85 {
+            if cpuStart == nil { cpuStart = time; cpuPeak = cpu }
+            cpuPeak = max(cpuPeak, cpu)
+            update(activeCPU, peak: cpuPeak)
         } else {
-            cpuStart = nil
-            cpuReported = false
-            primed = false
+            close(activeCPU, at: cpu == nil ? previous ?? time : time, interrupted: cpu == nil)
+            cpuStart = nil; activeCPU = nil; cpuPeak = 0; primed = false
         }
         if pressure == .warning || pressure == .critical {
-            if pressureStart == nil { pressureStart = time }
+            if pressureStart == nil { pressureStart = time; pressurePeak = Double(pressure.rawValue) }
+            pressurePeak = max(pressurePeak, Double(pressure.rawValue))
+            update(activeMemory, peak: pressurePeak)
         } else {
-            pressureStart = nil
-            memoryReported = false
+            close(activeMemory, at: pressure == .unknown ? previous ?? time : time, interrupted: pressure == .unknown)
+            pressureStart = nil; activeMemory = nil; pressurePeak = 0
         }
         let elapsed = time - (cpuStart ?? time)
-        let baseline = !cpuReported && !primed && elapsed >= 4
-        let cpuHit = !cpuReported && primed && elapsed >= 10
-        let memoryHit = !memoryReported && time - (pressureStart ?? time) >= 10
-        guard baseline || cpuHit || memoryHit else { return false }
+        let baseline = activeCPU == nil && !primed && elapsed >= 4
+        let cpuHit = activeCPU == nil && primed && elapsed >= 10
+        let memoryHit = activeMemory == nil && time - (pressureStart ?? time) >= 10
+        guard baseline || cpuHit || memoryHit else { return changes.count != before }
         let rows = read()
         if baseline { primed = true }
         let date = Date(timeIntervalSinceReferenceDate: time)
-        if cpuHit {
-            cpuReported = true
+        if cpuHit, let cpuStart {
             let top = AppUsageSampler.rankedApps(rows, cpuRanking: true).filter { ($0.cpuPercent ?? 0) > 0 }.prefix(3)
-            let apps = top.map { $0.name + String(format: "  %.1f%%", $0.cpuPercent ?? 0) }
-            events.insert(LoadEvent(date: date, title: String(format: "CPU  %.1f%%", cpu ?? 0), apps: apps), at: 0)
+            let apps = top.map { String($0.name.prefix(120)) + String(format: "  %.1f%%", $0.cpuPercent ?? 0) }
+            let event = LoadEvent(kind: "cpu", started: Date(timeIntervalSinceReferenceDate: cpuStart),
+                                  date: date, peak: cpuPeak, apps: apps)
+            activeCPU = event.id
+            events.insert(event, at: 0); changes.append(event)
         }
-        if memoryHit {
-            memoryReported = true
-            let apps = rows.prefix(3).map { $0.name + "  " + ByteCountFormatter.string(fromByteCount: Int64($0.bytes), countStyle: .memory) }
-            events.insert(LoadEvent(date: date, title: "内存压力" + pressure.name, apps: apps), at: 0)
+        if memoryHit, let pressureStart {
+            let apps = rows.prefix(3).map { String($0.name.prefix(120)) + "  " + ByteCountFormatter.string(fromByteCount: Int64(clamping: $0.bytes), countStyle: .memory) }
+            let event = LoadEvent(kind: "pressure", started: Date(timeIntervalSinceReferenceDate: pressureStart),
+                                  date: date, peak: pressurePeak, apps: apps)
+            activeMemory = event.id
+            events.insert(event, at: 0); changes.append(event)
         }
         if events.count > 20 { events.removeLast(events.count - 20) }
-        return cpuHit || memoryHit
+        return changes.count != before
     }
 }
