@@ -38,6 +38,7 @@ struct MonitorChecks {
         checkCardOrder()
         checkTraffic()
         checkHistory()
+        try checkPersistentHistory()
         try checkResidueMatches()
         try checkWatcher()
     }
@@ -161,6 +162,13 @@ struct MonitorChecks {
         precondition(history.network.points.count == 1 && history.network.primaryPeak == 3)
         history.cpu.append(42, at: 1)
         precondition(history.cpu.points.count == 1 && history.cpu.primaryPeak == 42)
+        precondition(!Trend.hasGap(previous: 0, next: 5.8, maximum: 8))
+        precondition(Trend.hasGap(previous: 0, next: 15, maximum: 8))
+        var gap = Trend()
+        gap.append(10, at: 0)
+        gap.append(nil, at: 0.1)
+        gap.append(20, at: 0.2)
+        precondition(gap.points.count == 3 && gap.points.dropFirst().first?.primary == nil)
         var series = Trend()
         for tick in 0...43200 { series.append(tick == 43188 ? 100 : 1, at: Double(tick * 2)) }
         for span in [60, 300, 900, 3600] {

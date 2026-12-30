@@ -44,6 +44,10 @@ struct MenuEditor: View {
                             .offset(y: dragging?.0 == item ? dragging?.1 ?? 0 : 0)
                     }
                 }
+                Divider()
+                Toggle("后台趋势", isOn: $state.backgroundTrend).toggleStyle(.switch)
+                Text("开启后，CPU 与内存每 5 秒、整机网速每 2 秒持续记录；关闭后收起面板仅保留菜单栏实时读数与独立开启的记录功能。")
+                    .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
                 Text("至少保留一项。风扇显示最高转速，磁盘沿用容量刷新设置。菜单栏空间不足时可切换到精简模式。")
                     .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 16).padding(.vertical, 10)
@@ -196,6 +200,7 @@ extension AppUsage {
 struct ApplicationDetails: View {
     let app: AppUsage
     let palette: PanelPalette
+    @ObservedObject var state: PanelState
     @State private var target: NSRunningApplication?
     @State private var confirming = false
     @State private var message = ""
@@ -242,6 +247,9 @@ struct ApplicationDetails: View {
                     Text("应用已退出、受保护或无法唯一识别，仅显示采样信息。").font(.caption).foregroundStyle(palette.quiet)
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(palette.controlAccent) }
+                Divider()
+                Text("应用历史").font(.headline)
+                AppHistoryDetail(state: state, app: HistoryApp(app), palette: palette)
                 Divider()
                 Text("进程快照").font(.headline)
                 ForEach(app.processes.sorted { $0.bytes > $1.bytes }) { process in

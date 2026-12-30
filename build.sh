@@ -21,9 +21,9 @@ mkdir -p "$destination/Contents/MacOS"
 
 xcrun clang -target "$target" -O2 -c Metrics.c -o "$scratch/Metrics.o"
 xcrun swiftc -O -target "$target" -module-cache-path "$scratch/cache" \
-    -import-objc-header Metrics.h -framework IOKit -framework CoreFoundation \
-    DeviceReadings.swift LinkDetails.swift DeviceModel.swift Sampling.swift AppTraffic.swift Records.swift PanelLayout.swift MenuSpeed.swift Disk.swift AppInventory.swift Uninstall.swift UpdateSignature.swift \
-    UpdateInstaller.swift Updates.swift PanelAppearance.swift PanelExtras.swift ResiduePanel.swift RecordsView.swift DeviceView.swift Panel.swift \
+    -import-objc-header Metrics.h -lsqlite3 -framework IOKit -framework CoreFoundation \
+    DeviceReadings.swift LinkDetails.swift DeviceModel.swift Sampling.swift AppTraffic.swift Records.swift History.swift HistoryStore.swift PanelLayout.swift MenuSpeed.swift Disk.swift AppInventory.swift Uninstall.swift UpdateSignature.swift \
+    UpdateInstaller.swift Updates.swift PanelAppearance.swift PanelExtras.swift ResiduePanel.swift RecordsView.swift HistoryView.swift DeviceView.swift Panel.swift \
     StatusPanel.swift main.swift "$scratch/Metrics.o" -o "$scratch/LightMonitor"
 
 if [[ "$(xcrun lipo -archs "$scratch/LightMonitor")" != arm64 ]]; then

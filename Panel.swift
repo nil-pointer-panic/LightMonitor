@@ -24,6 +24,14 @@ final class PanelState: ObservableObject {
         }
     }
     @Published var pinned = false
+    @Published var backgroundTrend = UserDefaults.standard.object(forKey: "backgroundTrend") as? Bool ?? true {
+        didSet {
+            guard oldValue != backgroundTrend else { return }
+            UserDefaults.standard.set(backgroundTrend, forKey: "backgroundTrend")
+            configureBackgroundTrend?(backgroundTrend)
+        }
+    }
+    var configureBackgroundTrend: ((Bool) -> Void)?
     @Published var collectTraffic = UserDefaults.standard.bool(forKey: "collectTraffic") {
         didSet { configureRecords?(collectTraffic, recordLoad) }
     }
@@ -33,7 +41,45 @@ final class PanelState: ObservableObject {
     @Published var trafficFailed = false
     @Published var totals: [TrafficTotal] = []
     @Published var events: [LoadEvent] = []
-    @Published var showTotals = false
+    @Published var recordTab: RecordTab = .anomaly
+    var showTotals: Bool {
+        get { recordTab == .traffic }
+        set { recordTab = newValue ? .traffic : .anomaly }
+    }
+    @Published var storedEvents: [LoadEvent] = []
+    var displayedEvents: [LoadEvent] {
+        var merged = Dictionary(uniqueKeysWithValues: storedEvents.map { ($0.id, $0) })
+        for event in events { merged[event.id] = event }
+        return Array(merged.values.sorted { $0.date > $1.date }.prefix(1000))
+    }
+    @Published var historyFailed = false
+    @Published var recordAppHistory = UserDefaults.standard.bool(forKey: "recordAppHistory") {
+        didSet {
+            UserDefaults.standard.set(recordAppHistory, forKey: "recordAppHistory")
+            configureAppHistory?(recordAppHistory, recordSystemHistory, historyTracked)
+        }
+    }
+    @Published var recordSystemHistory = UserDefaults.standard.bool(forKey: "recordSystemHistory") {
+        didSet {
+            UserDefaults.standard.set(recordSystemHistory, forKey: "recordSystemHistory")
+            configureAppHistory?(recordAppHistory, recordSystemHistory, historyTracked)
+        }
+    }
+    @Published var historyTracked = HistoryApp.loadTracked() {
+        didSet {
+            if let data = try? JSONEncoder().encode(historyTracked) { UserDefaults.standard.set(data, forKey: "historyTrackedApps") }
+            configureAppHistory?(recordAppHistory, recordSystemHistory, historyTracked)
+        }
+    }
+    func toggleHistoryTrack(_ app: HistoryApp) {
+        if historyTracked.contains(where: { $0.id == app.id }) { historyTracked.removeAll { $0.id == app.id } }
+        else if historyTracked.count < 10 { historyTracked.append(app) }
+    }
+    var configureAppHistory: ((Bool, Bool, [HistoryApp]) -> Void)?
+    var loadHistoryApps: ((@escaping ([HistoryApp]) -> Void) -> Void)?
+    var loadHistoryPoints: ((HistoryApp, Int, @escaping ([HistoryPoint]) -> Void) -> Void)?
+    var clearAppHistory: ((@escaping (Bool) -> Void) -> Void)?
+    var retryHistory: (() -> Void)?
     var configureRecords: ((Bool, Bool) -> Void)?
     var clearRecords: ((Bool) -> Void)?
     @Published var scrollSession: UInt = 0
@@ -90,7 +136,7 @@ final class PanelState: ObservableObject {
     @Published var result = ""
     var scan: (() -> Void)?
     var trash: (() -> Void)?
-    var rate: Rate? { history.rate }
+    @Published var rate: Rate?
 
     func updateReviews(_ found: [Review], installed: Set<String>) {
         let superseded = Set(found.map { $0.app.id.lowercased() })
@@ -366,7 +412,8 @@ struct TrendChart: View {
                     for point in samples {
                         guard let value = point[keyPath: key] else { stroke(); continue }
                         // Break the line when sampling paused, e.g. while the panel was closed.
-                        if let previous, point.time - previous > 6 { stroke() }
+                        if let previous, Trend.hasGap(previous: previous, next: point.time,
+                                                       maximum: graphics != nil ? 6 : metric == .network || metric == .disk ? 6 : 8) { stroke() }
                         previous = point.time
                         let x = 2 + (1 - (end - point.time) / window.duration) * (size.width - 4)
                         let y = 2 + height * (1 - min(1, max(0, value / ceiling)))
@@ -538,7 +585,7 @@ struct MonitorPanel: View {
                     } else if state.page == .menu {
                         MenuEditor(state: state, palette: palette)
                     } else if state.page == .application, let app = state.selectedApp {
-                        ApplicationDetails(app: app, palette: palette)
+                        ApplicationDetails(app: app, palette: palette, state: state)
                     } else {
                         ResiduePanel(state: state, palette: palette)
                     }

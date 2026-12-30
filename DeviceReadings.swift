@@ -32,6 +32,8 @@ enum GraphicsLoad {
 struct BatteryReading {
     let charge: Double?
     let health: Double?
+    let healthEstimated: Bool
+    let condition: String?
     let cycles: Int?
     let watts: Double?
     let state: String
@@ -40,17 +42,38 @@ struct BatteryReading {
 
     init(source: [String: Any], registry: [String: Any]) {
         let details = registry["BatteryData"] as? [String: Any] ?? [:]
-        func value(_ key: String) -> NSNumber? { number(registry[key]) ?? number(details[key]) }
+        // Validate each candidate independently; an invalid top-level number
+        // must not hide a valid value in BatteryData.
+        func value(_ key: String, valid: (NSNumber) -> Bool = { _ in true }) -> NSNumber? {
+            [registry[key], details[key]].compactMap(number).first(where: valid)
+        }
         if let current = number(source["Current Capacity"])?.doubleValue,
            let max = number(source["Max Capacity"])?.doubleValue, max > 0, (0...max).contains(current) {
             charge = 100 * current / max
         } else { charge = nil }
-        if let reported = value("MaximumCapacityPercent")?.doubleValue, reported > 0 && reported <= 100 {
-            health = reported
-        } else if let capacity = (value("NominalChargeCapacity") ?? value("AppleRawMaxCapacity"))?.doubleValue,
-                  let design = value("DesignCapacity")?.doubleValue, design > 0, capacity > 0, capacity <= design * 1.3 {
+        if let reported = value("MaximumCapacityPercent", valid: { $0.doubleValue > 0 && $0.doubleValue <= 100 }) {
+            health = reported.doubleValue
+            healthEstimated = false
+        } else if let design = value("DesignCapacity", valid: { $0.doubleValue > 0 })?.doubleValue,
+                  let capacity = (value("NominalChargeCapacity", valid: { $0.doubleValue > 0 && $0.doubleValue <= design * 1.3 })
+                    ?? value("AppleRawMaxCapacity", valid: { $0.doubleValue > 0 && $0.doubleValue <= design * 1.3 }))?.doubleValue {
             health = min(100, 100 * capacity / design)
-        } else { health = nil }
+            healthEstimated = true
+        } else {
+            health = nil
+            healthEstimated = false
+        }
+        // Only show known conditions explicitly reported by the power source.
+        // Health percentage by itself cannot establish a service condition.
+        func recognizedCondition(_ value: Any?) -> String? {
+            switch value as? String {
+            case "Good", "Normal": return "正常"
+            case "Fair", "Poor", "Check Battery", "Service Recommended", "Service Battery", "Replace Soon", "Replace Now":
+                return "建议检查或维修"
+            default: return nil
+            }
+        }
+        condition = recognizedCondition(source["BatteryHealth"]) ?? recognizedCondition(source["Battery Health"])
         cycles = value("CycleCount").flatMap { (0...100000).contains($0.intValue) ? $0.intValue : nil }
         if let mv = value("Voltage")?.doubleValue, (1000...30000).contains(mv),
            let raw = (value("InstantAmperage") ?? value("Amperage"))?.int64Value {

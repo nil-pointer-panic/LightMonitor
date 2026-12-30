@@ -163,10 +163,17 @@ struct Trend {
 
     mutating func append(_ primary: Double?, _ secondary: Double? = nil, at time: TimeInterval) {
         if let last = storage.last, time < last.time { self = Trend() }
-        if let last = storage.last, time - last.time < 0.5 { storage.removeLast() }
+        if let last = storage.last, time - last.time < 0.5,
+           primary != nil || secondary != nil, last.primary != nil || last.secondary != nil { storage.removeLast() }
+        if let last = storage.last, primary == nil, secondary == nil,
+           last.primary == nil, last.secondary == nil { return }
         while head < storage.count && time - storage[head].time > 3600 { head += 1 }
         if head >= 256 { storage.removeFirst(head); head = 0 }
         storage.append(Point(time: time, primary: primary, secondary: secondary))
+    }
+
+    static func hasGap(previous: TimeInterval, next: TimeInterval, maximum: TimeInterval) -> Bool {
+        next < previous || next - previous > maximum
     }
 
     static func lowerBound(_ samples: ArraySlice<Point>, _ time: TimeInterval) -> Int {
@@ -248,10 +255,13 @@ private struct ProcessSample {
 struct AppUsageSampler {
     private var previous: [Int32: ProcessSample] = [:]
     private var timestamp: UInt64?
+    private var previousWall: TimeInterval?
 
     mutating func read(cpuRanking: Bool, active: [Int32]? = nil) -> [AppUsage] {
         var samples: [Int32: ProcessSample] = [:]
         let now = mach_absolute_time()
+        let wall = Date.timeIntervalSinceReferenceDate
+        let validBaseline = previousWall.map { wall > $0 && wall - $0 <= 20 } ?? false
         withUnsafeMutablePointer(to: &samples) { output in
             let visit: ProcessVisitor = { pid, parent, path, usage, context in
                 guard let context else { return }
@@ -276,7 +286,7 @@ struct AppUsageSampler {
                 process_samples(visit, output)
             }
         }
-        defer { previous = samples; timestamp = now }
+        defer { previous = samples; timestamp = now; previousWall = wall }
         let cores = max(1, ProcessInfo.processInfo.activeProcessorCount)
         var groups: [String: AppUsage] = [:]
         for (pid, process) in samples {
@@ -288,7 +298,7 @@ struct AppUsageSampler {
                     var group = groups[path] ?? AppUsage(path: path, bytes: 0)
                     group.bytes += usage.footprint
                     group.processes.append(AppProcess(id: pid, start: usage.start_ticks, bytes: usage.footprint))
-                    if let timestamp, now > timestamp {
+                    if validBaseline, let timestamp, now > timestamp {
                         let old = previous[pid]?.usage
                         var delta: UInt64?
                         if let old, old.readable != 0, old.start_ticks == usage.start_ticks,
