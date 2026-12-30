@@ -2,10 +2,21 @@ import SwiftUI
 import AppKit
 
 enum DetailDemand { case none, cpu, memory, network, disk, records }
-enum Page { case system, residue, menu, application, records }
+enum Page { case system, residue, menu, application, records, device }
 
 final class PanelState: ObservableObject {
-    @Published var page: Page = .system { didSet { if oldValue != page { detailChanged?() } } }
+    let device = DeviceModel()
+    @Published var page: Page = .system {
+        didSet {
+            guard oldValue != page else { return }
+            if oldValue == .device { device.close() }
+            detailChanged?()
+        }
+    }
+    func showDevice(_ tab: DeviceTab) {
+        page = .device
+        device.open(tab)
+    }
     @Published var metric: PanelMetric = .cpu { didSet { if oldValue != metric { detailChanged?() } } }
     @Published var cards = CardLayout(UserDefaults.standard.stringArray(forKey: CardLayout.key)) {
         didSet {
@@ -34,7 +45,7 @@ final class PanelState: ObservableObject {
         case (.system, .memory): return .memory
         case (.system, .network): return .network
         case (.system, .disk): return .disk
-        case (.residue, _), (.menu, _), (.application, _): return .none
+        case (.residue, _), (.menu, _), (.application, _), (.device, _): return .none
         }
     }
     @Published var metrics = MetricSnapshot()
@@ -250,7 +261,7 @@ func capacity(_ size: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: size, countStyle: .decimal)
 }
 
-private enum HistoryWindow: Int, CaseIterable {
+enum HistoryWindow: Int, CaseIterable {
     case minute = 60, five = 300, quarter = 900, hour = 3600
     var duration: TimeInterval { Double(rawValue) }
     var title: String { self == .hour ? "1小时" : "\(rawValue / 60)分" }
@@ -260,14 +271,16 @@ private enum ProcessorChart: String {
     case load = "CPU", temperature = "温度", fan = "风扇"
 }
 
-private struct TrendChart: View {
+struct TrendChart: View {
     let metric: PanelMetric
     let history: MonitorHistory
     let window: HistoryWindow
     let palette: PanelPalette
+    var graphics: Trend? = nil
     @State private var processor = ProcessorChart.load
 
     private var series: Trend {
+        if let graphics { return graphics }
         switch metric {
         case .cpu:
             switch processor {
@@ -295,14 +308,17 @@ private struct TrendChart: View {
     }
 
     var body: some View {
-        let samples = series.recent(window.duration, endingAt: history.end)
+        let plotEnd = max(history.end, graphics?.points.last?.time ?? 0)
+        let samples = series.recent(window.duration, endingAt: plotEnd)
         let peak = samples.lazy.compactMap(\.primary).max()
         let second = samples.lazy.compactMap(\.secondary).max()
         let autoScale = dual || (metric == .cpu && processor != .load)
         let ceiling = autoScale ? max(dual ? 1024 : 1, peak ?? 0, second ?? 0) : 100
         VStack(spacing: 4) {
             HStack(spacing: 7) {
-                if metric == .cpu {
+                if graphics != nil {
+                    Label("GPU 使用率", systemImage: "waveform.path.ecg").foregroundStyle(primaryColor)
+                } else if metric == .cpu {
                     PanelSegments(label: "处理器趋势", selection: $processor,
                                   options: [(.load, "CPU"), (.temperature, "温度"), (.fan, "风扇")])
                         .controlSize(.small)
@@ -328,7 +344,7 @@ private struct TrendChart: View {
                     guides.addLine(to: CGPoint(x: size.width, y: y))
                 }
                 context.stroke(guides, with: .color(palette.rule), lineWidth: 0.5)
-                let end = history.end
+                let end = plotEnd
                 func draw(_ key: KeyPath<Trend.Point, Double?>, color: Color) {
                     var segment: [CGPoint] = []
                     func stroke() {
@@ -364,19 +380,19 @@ private struct TrendChart: View {
             .frame(height: 46)
             .overlay {
                 if peak == nil {
-                    Text(metric == .cpu && processor != .load ? "暂无传感器读数" : "等待采样…")
+                    Text(graphics != nil && !series.points.isEmpty ? "当前设备未提供 GPU 读数" : metric == .cpu && processor != .load ? "暂无传感器读数" : "等待采样…")
                         .font(.caption).foregroundStyle(palette.quiet).allowsHitTesting(false)
                 } else {
-                    ChartCursor(samples: samples, end: history.end, duration: window.duration, palette: palette) { point in
+                    ChartCursor(samples: samples, end: plotEnd, duration: window.duration, palette: palette) { point in
                         if dual {
                             return (metric == .network ? "上传 " : "读取 ") + value(point.primary)
                                 + (metric == .network ? "   下载 " : "   写入 ") + value(point.secondary)
                         }
-                        return (metric == .cpu ? processor.rawValue : "内存") + "  " + value(point.primary)
+                        return (graphics != nil ? "GPU" : metric == .cpu ? processor.rawValue : "内存") + "  " + value(point.primary)
                     }
                 }
             }
-            .accessibilityLabel((metric == .cpu ? processor.rawValue : metric.chartLabel) + "，最近" + window.title)
+            .accessibilityLabel((graphics != nil ? "GPU" : metric == .cpu ? processor.rawValue : metric.chartLabel) + "，最近" + window.title)
         }.padding(.vertical, 6)
     }
 }
@@ -515,7 +531,9 @@ struct MonitorPanel: View {
             } else {
                 Rectangle().fill(palette.rule).frame(height: 1)
                 Group {
-                    if state.page == .records {
+                    if state.page == .device {
+                        DeviceView(model: state.device, history: state.history, window: $window, palette: palette)
+                    } else if state.page == .records {
                         RecordsView(state: state, palette: palette)
                     } else if state.page == .menu {
                         MenuEditor(state: state, palette: palette)
@@ -530,9 +548,13 @@ struct MonitorPanel: View {
                 updateNotice
             }
             HStack {
-                Image(systemName: "cpu").foregroundStyle(palette.quiet)
-                Text(state.hardware?.chip ?? "CPU").foregroundStyle(palette.quiet)
-                    .lineLimit(1).truncationMode(.tail).help(state.hardware?.chip ?? "CPU")
+                Button { state.showDevice(.hardware) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "cpu")
+                        Text(state.hardware?.chip ?? "硬件与网络").lineLimit(1).truncationMode(.tail)
+                        Image(systemName: "chevron.right").font(.system(size: 9))
+                    }.foregroundStyle(palette.controlAccent).contentShape(Rectangle())
+                }.help("查看硬件与网络").accessibilityLabel("硬件与网络")
                 Spacer()
                 Button("活动监视器") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
@@ -597,7 +619,7 @@ struct MonitorPanel: View {
                         .foregroundStyle(palette.controlAccent)
                 }.accessibilityLabel("自定义菜单栏").help("自定义菜单栏")
             } else {
-                Text(state.page == .records ? "本次运行记录" : state.page == .menu ? "菜单栏设置" : state.page == .application ? "应用详情" : "卸载嗅探")
+                Text(state.page == .device ? "硬件与网络" : state.page == .records ? "本次运行记录" : state.page == .menu ? "菜单栏设置" : state.page == .application ? "应用详情" : "卸载嗅探")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.quiet)
             }
             Button { state.pinned.toggle() } label: {
@@ -861,17 +883,33 @@ struct MonitorPanel: View {
 
     private var networkRanking: some View {
         VStack(spacing: 6) {
-            Button {
-                state.showTotals = true
-                state.page = .records
-            } label: {
-                HStack {
-                    Label("应用累计流量", systemImage: "chart.bar")
-                    Spacer()
-                    Text(state.collectTraffic ? (state.trafficFailed ? "等待重试" : "记录中") : "未开启")
-                    Image(systemName: "chevron.right")
-                }.contentShape(Rectangle())
-            }.font(.caption).foregroundStyle(palette.controlAccent)
+            HStack(spacing: 12) {
+                Button { state.showDevice(.network) } label: {
+                    Label("网络详情", systemImage: "network")
+                }.font(.caption).foregroundStyle(palette.controlAccent)
+                Divider().frame(height: 12)
+                totalsLink
+            }
+            networkTable
+        }.id("network-ranking")
+    }
+
+    private var totalsLink: some View {
+        Button {
+            state.showTotals = true
+            state.page = .records
+        } label: {
+            HStack {
+                Label("应用累计流量", systemImage: "chart.bar")
+                Spacer()
+                Text(state.collectTraffic ? (state.trafficFailed ? "等待重试" : "记录中") : "未开启")
+                Image(systemName: "chevron.right")
+            }.contentShape(Rectangle())
+        }.font(.caption).foregroundStyle(palette.controlAccent)
+    }
+
+    private var networkTable: some View {
+        VStack(spacing: 6) {
             HStack(spacing: 6) {
                 sortHeading(.total, "应用 · 合计").frame(maxWidth: .infinity, alignment: .leading)
                 sortHeading(.upload, "上传").frame(width: speedColumn, alignment: .trailing)
@@ -904,7 +942,7 @@ struct MonitorPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
             DisclosureGroup("近 1 分钟网卡统计") { networkSummary }
                 .font(.caption).foregroundStyle(palette.quiet)
-        }.id("network-ranking")
+        }
     }
 
     private func sortHeading(_ sort: TrafficSort, _ label: String) -> some View {

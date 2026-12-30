@@ -240,3 +240,51 @@ int same_user_process(int pid, uint64_t start_ticks) {
         proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&usage) == 0 &&
         usage.ri_proc_start_abstime == start_ticks;
 }
+
+#include <IOKit/storage/nvme/NVMeSMARTLibExternal.h>
+#include <IOKit/IOCFPlugIn.h>
+
+// Use the driver's read-only SMART page. No device paths, admin helper or writes.
+static void visit_nvme(io_service_t service, DriveVisitor visit, void *context) {
+    IOCFPlugInInterface **plugin = NULL;
+    SInt32 score = 0;
+    if (IOCreatePlugInInterfaceForService(service, kIONVMeSMARTUserClientTypeID,
+            kIOCFPlugInInterfaceID, &plugin, &score) != kIOReturnSuccess || !plugin) return;
+    IONVMeSMARTInterface **smart = NULL;
+    HRESULT result = (*plugin)->QueryInterface(plugin, CFUUIDGetUUIDBytes(kIONVMeSMARTInterfaceID),
+                                               (LPVOID *)&smart);
+    if (result == 0 && smart) {
+        NVMeSMARTData log = {0};
+        _Static_assert(sizeof(log) == 512, "NVMe SMART page must be 512 bytes");
+        if ((*smart)->SMARTReadData(smart, &log) == kIOReturnSuccess) {
+            char disk[64] = "";
+            CFTypeRef name = IORegistryEntrySearchCFProperty(service, kIOServicePlane, CFSTR("BSD Name"),
+                                    kCFAllocatorDefault, kIORegistryIterateRecursively);
+            if (name && CFGetTypeID(name) == CFStringGetTypeID())
+                CFStringGetCString((CFStringRef)name, disk, sizeof(disk), kCFStringEncodingUTF8);
+            if (name) CFRelease(name);
+            visit(disk, (const uint8_t *)&log, context);
+        }
+        (*smart)->Release(smart);
+    }
+    IODestroyPlugInInterface(plugin);
+}
+
+void read_nvme_health(DriveVisitor visit, void *context) {
+    CFMutableDictionaryRef match = IOServiceMatching("IOService");
+    if (!match) return;
+    const void *key = CFSTR("NVMe SMART Capable");
+    const void *value = kCFBooleanTrue;
+    CFDictionaryRef props = CFDictionaryCreate(NULL, &key, &value, 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(match, CFSTR("IOPropertyMatch"), props);
+    CFRelease(props);
+    io_iterator_t iterator = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &iterator) != KERN_SUCCESS) return;
+    io_service_t device;
+    while ((device = IOIteratorNext(iterator))) {
+        visit_nvme(device, visit, context);
+        IOObjectRelease(device);
+    }
+    IOObjectRelease(iterator);
+}

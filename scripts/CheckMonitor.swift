@@ -4,6 +4,7 @@ import AppKit
 @main
 struct MonitorChecks {
     static func main() throws {
+        try checkDevice()
         var layout = MenuLayout()
         precondition(layout.width == 68 && layout.dotOrigin == CGPoint(x: 18, y: 2))
         let initialOrder = layout.order
