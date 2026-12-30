@@ -80,9 +80,28 @@ extension MonitorChecks {
             let remaining = try db.points(appID: first.id, now: now, minutes: 60)
             precondition(!remaining.isEmpty)
             try db.clear(events: false)
+            let oldMinute = now - HistoryDatabase.retentionMinutes + 1
+            let old = HistoryMinute(minute: oldMinute, system: bucket.system, apps: bucket.apps, trackedIDs: bucket.trackedIDs)
+            try db.save(old, now: now)
+            let present = try db.points(appID: first.id, now: now, minutes: 10080)
+            precondition(present.count == 1 && present[0].minute == oldMinute)
+            _ = try db.apps(now: now + 61) // real TTL pruning, not only range masking
+            let expired = try db.points(appID: first.id, now: now, minutes: 10080)
+            precondition(expired.isEmpty)
             let emptyApps = try db.apps(now: now)
             precondition(emptyApps.isEmpty)
         }
+        // Small SQLite page cap exercises SQLITE_FULL without filling the real disk.
+        let small = directory.appendingPathComponent("small.sqlite")
+        let capped = try HistoryDatabase(file: small, maxPageBytes: 256 * 1024)
+        let count = 400
+        for i in 0..<count {
+            let minute = now - Int64(count - i - 1)
+            try capped.save(HistoryMinute(minute: minute, system: bucket.system, apps: bucket.apps, trackedIDs: bucket.trackedIDs), now: now)
+        }
+        let bounded = try capped.points(appID: first.id, now: now, minutes: 10080)
+        precondition(!bounded.isEmpty && bounded.count < count && bounded.last?.minute == now)
+        try capped.verify()
         print("Minute history deduplication, partial merge, missing traffic, retention, interruption on restart and independent clear passed.")
     }
 }

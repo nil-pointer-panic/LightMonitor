@@ -56,20 +56,26 @@ final class PanelState: ObservableObject {
     @Published var recordAppHistory = UserDefaults.standard.bool(forKey: "recordAppHistory") {
         didSet {
             UserDefaults.standard.set(recordAppHistory, forKey: "recordAppHistory")
-            configureAppHistory?(recordAppHistory, historyTracked)
+            configureAppHistory?(recordAppHistory, recordSystemHistory, historyTracked)
+        }
+    }
+    @Published var recordSystemHistory = UserDefaults.standard.bool(forKey: "recordSystemHistory") {
+        didSet {
+            UserDefaults.standard.set(recordSystemHistory, forKey: "recordSystemHistory")
+            configureAppHistory?(recordAppHistory, recordSystemHistory, historyTracked)
         }
     }
     @Published var historyTracked = HistoryApp.loadTracked() {
         didSet {
             if let data = try? JSONEncoder().encode(historyTracked) { UserDefaults.standard.set(data, forKey: "historyTrackedApps") }
-            configureAppHistory?(recordAppHistory, historyTracked)
+            configureAppHistory?(recordAppHistory, recordSystemHistory, historyTracked)
         }
     }
     func toggleHistoryTrack(_ app: HistoryApp) {
         if historyTracked.contains(where: { $0.id == app.id }) { historyTracked.removeAll { $0.id == app.id } }
         else if historyTracked.count < 10 { historyTracked.append(app) }
     }
-    var configureAppHistory: ((Bool, [HistoryApp]) -> Void)?
+    var configureAppHistory: ((Bool, Bool, [HistoryApp]) -> Void)?
     var loadHistoryApps: ((@escaping ([HistoryApp]) -> Void) -> Void)?
     var loadHistoryPoints: ((HistoryApp, Int, @escaping ([HistoryPoint]) -> Void) -> Void)?
     var clearAppHistory: ((@escaping (Bool) -> Void) -> Void)?

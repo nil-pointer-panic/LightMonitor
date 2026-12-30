@@ -22,7 +22,9 @@ struct AppHistoryView: View {
                 Button("刷新") { reload() }.disabled(loading)
                 Button("清空") { clearing = true }
             }.font(.system(size: 12, weight: .medium))
-            Text("显式开启后，每分钟保存已观察样本。CPU、内存、上传、下载各前 5 名及指定应用；流量仅在原有应用流量采集运行时记录。关注名单从下一分钟生效。最长保留 7 天，容量不足时优先淘汰旧分钟。")
+            Toggle("保存整机历史", isOn: $state.recordSystemHistory).toggleStyle(.switch).controlSize(.small)
+                .font(.system(size: 12, weight: .medium))
+            Text("整机历史复用基础趋势，关闭后台趋势时仅在面板打开期间采集，不增加进程扫描。应用历史开启后，每分钟保存已观察样本。CPU、内存、上传、下载各前 5 名及指定应用；流量仅在原有应用流量采集运行时记录。关注名单从下一分钟生效。最长保留 7 天，容量不足时优先淘汰旧分钟。")
                 .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
             if state.historyFailed { HistoryFailureView(state: state, palette: palette) }
             Divider()
@@ -140,7 +142,7 @@ struct AppHistoryDetail: View {
             if !isSystem { Text("应用网络均值来自 nettop 有流量的样本，不等于全时段均速。").font(.caption).foregroundStyle(palette.quiet) }
             Text("仅展示已观察样本；空白不代表 0，非前列应用可能不连续。关闭记录不会删除历史。")
                 .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
-            if !state.recordAppHistory { Text("应用历史采集已关闭").font(.caption).foregroundStyle(palette.quiet) }
+            if (isSystem ? !state.recordSystemHistory : !state.recordAppHistory) { Text(isSystem ? "整机历史采集已关闭" : "应用历史采集已关闭").font(.caption).foregroundStyle(palette.quiet) }
             if state.historyFailed { HistoryFailureView(state: state, palette: palette) }
         }.onAppear { reload() }
          .onChange(of: minutes) { _, _ in reload() }

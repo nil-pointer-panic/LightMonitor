@@ -60,6 +60,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var collectTraffic = false
     private var recordLoad = false
     private var recordAppHistory = false
+    private var recordSystemHistory = false
     private var accumulator = HistoryAccumulator()
     private var lastAppHistoryScan: TimeInterval?
     private var skipHistoryTrafficPartial = false
@@ -117,24 +118,29 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             self.queue.async {
                 self.backgroundTrend = enabled
-                if !enabled && !self.detailsOpen { self.markPausedTrends() }
+                if !enabled && !self.detailsOpen {
+                    self.markPausedTrends()
+                    if !self.recordAppHistory, let bucket = self.accumulator.flush() { self.historyStore.save(bucket) }
+                }
                 self.updateTimers()
             }
         }
         collectTraffic = state.collectTraffic
         recordLoad = state.recordLoad
         recordAppHistory = state.recordAppHistory
+        recordSystemHistory = state.recordSystemHistory
         accumulator.tracked = Set(state.historyTracked.map(\.id))
         _ = historyStore // initialize on main before sampling starts
-        state.configureAppHistory = { [weak self] enabled, tracked in
+        state.configureAppHistory = { [weak self] enabled, system, tracked in
             guard let self else { return }
             self.queue.async {
                 if self.recordAppHistory != enabled {
-                    if !enabled, let bucket = self.accumulator.flush() { self.historyStore.save(bucket) }
                     self.recordAppHistory = enabled
                     self.lastAppHistoryScan = nil
                     self.skipHistoryTrafficPartial = enabled && self.trafficMonitor != nil
                 }
+                self.recordSystemHistory = system
+                if !enabled && !system, let bucket = self.accumulator.flush() { self.historyStore.save(bucket) }
                 self.accumulator.tracked = Set(tracked.map(\.id))
                 self.updateTimers()
             }
@@ -306,7 +312,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         queue.async {
             self.detailsOpen = false
-            if !self.backgroundTrend { self.markPausedTrends() }
+            if !self.backgroundTrend {
+                self.markPausedTrends()
+                if !self.recordAppHistory, let bucket = self.accumulator.flush() { self.historyStore.save(bucket) }
+            }
             self.resetDetailSampling(to: .none)
             let time = Date.timeIntervalSinceReferenceDate
             let pauseTemperature = !self.menu.items.contains(.temperature)
@@ -362,7 +371,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func advanceHistory(_ time: TimeInterval) {
-        guard recordAppHistory else { return }
+        guard recordAppHistory || recordSystemHistory else { return }
         if let bucket = accumulator.advance(at: Date(timeIntervalSinceReferenceDate: time)) { historyStore.save(bucket) }
     }
 
@@ -524,16 +533,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             latest.hardware = Hardware(temperature: temperature ? observed.temperature : latest.hardware?.temperature,
                                        fans: fans ? observed.fans : latest.hardware?.fans, chip: observed.chip)
         }
-        if recordAppHistory {
+        if recordAppHistory || recordSystemHistory {
             advanceHistory(time)
-            if ordinaryTrend {
+            if recordSystemHistory && ordinaryTrend {
                 accumulator.recordSystem(cpu: cpuDue ? latest.cpu : nil,
                                          memory: memoryDue ? latest.memory?.percent : nil,
                                          pressure: metricsDue && latest.pressure != .unknown ? Double(latest.pressure.rawValue) : nil,
                                          rate: networkDue ? rate : nil)
             }
             // Foreground rankings already supply full scans; no extra scan there.
-            if metricsDue && !(detailsOpen && (demand == .cpu || demand == .memory)) &&
+            if recordAppHistory && metricsDue && !(detailsOpen && (demand == .cpu || demand == .memory)) &&
                 (lastAppHistoryScan.map { time - $0 >= 15 || time < $0 } ?? true) {
                 let rows = appUsage.read(cpuRanking: false)
                 recordApps(rows, time: time)

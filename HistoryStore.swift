@@ -17,7 +17,7 @@ final class HistoryDatabase {
     private let decoder = JSONDecoder()
     private var lastPruned: Int64?
 
-    init(file: URL) throws {
+    init(file: URL, maxPageBytes: Int64 = 40 * 1024 * 1024) throws {
         self.file = file
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -54,7 +54,7 @@ final class HistoryDatabase {
             let pageSize = max(1, try scalar("PRAGMA page_size"))
             // Leave room for transaction journal and small metadata. Actual file
             // + sidecars are also checked; this is a target, not a hard FS quota.
-            try execute("PRAGMA max_page_count=\((40 * 1024 * 1024) / pageSize)")
+            try execute("PRAGMA max_page_count=\(maxPageBytes / pageSize)")
             // Existing unfinished events are from a previous process. Never
             // infer a recovery or extend their duration beyond the last observation.
             try closeUnfinished()
@@ -127,9 +127,20 @@ final class HistoryDatabase {
             if aggressive {
                 // Never delete the whole history to recover from pressure. Remove
                 // the oldest minute groups; release unused free pages in batches.
-                try execute("DELETE FROM app_minute WHERE minute IN (SELECT DISTINCT minute FROM app_minute ORDER BY minute LIMIT 240)")
+                // Following a clock change, out-of-range future rows are not
+                // visible. Under space pressure reclaim those before valid rows.
+                let future = try scalar("SELECT (SELECT COUNT(*) FROM app_minute WHERE minute > \(now)) + (SELECT COUNT(*) FROM system_minute WHERE minute > \(now)) + (SELECT COUNT(*) FROM history_batch WHERE minute > \(now)) + (SELECT COUNT(*) FROM anomaly WHERE confirmed >= \((now + 1) * 60))")
+                let hadApps = try scalar("SELECT COUNT(*) FROM app_minute") > 0
+                if future > 0 {
+                    try execute("DELETE FROM app_minute WHERE minute > \(now)")
+                    try execute("DELETE FROM history_batch WHERE minute > \(now)")
+                    try execute("DELETE FROM system_minute WHERE minute > \(now)")
+                    try execute("DELETE FROM anomaly WHERE confirmed >= \((now + 1) * 60)")
+                } else {
+                    try execute("DELETE FROM app_minute WHERE minute IN (SELECT DISTINCT minute FROM app_minute ORDER BY minute LIMIT 240)")
+                }
                 // Prefer retaining system aggregates under app-history pressure.
-                if try scalar("SELECT COUNT(*) FROM app_minute") == 0 {
+                if future == 0 && !hadApps {
                     try execute("DELETE FROM system_minute WHERE minute IN (SELECT minute FROM system_minute ORDER BY minute LIMIT 240)")
                 }
             }
@@ -406,7 +417,7 @@ final class HistoryStore {
                 self.paused = false
                 self.report(false)
                 DispatchQueue.main.async { completion(true) }
-            } catch { self.report(true); DispatchQueue.main.async { completion(false) } }
+            } catch { self.paused = true; self.report(true); DispatchQueue.main.async { completion(false) } }
         }
     }
 }
