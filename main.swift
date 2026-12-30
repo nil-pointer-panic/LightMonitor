@@ -146,6 +146,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             self.queue.async {
                 self.accumulator.discard()
+                self.skipHistoryTrafficPartial = self.trafficMonitor != nil
                 self.historyStore.clear(events: false, completion: reply)
             }
         }
@@ -512,13 +513,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if memoryDue { latest.memory = MemoryUsage.read(includeSwap: detailsOpen) }
             if collectTraffic || demand == .network { updateTraffic() }
             if recordLoad {
-                var observed: [AppUsage]?
                 let changed = recorder.sample(cpu: latest.cpu, pressure: latest.pressure, at: time) {
-                    let rows = self.incidentUsage.read(cpuRanking: false)
-                    observed = rows
-                    return rows
+                    self.incidentUsage.read(cpuRanking: false)
                 }
-                if let observed, recordAppHistory { recordApps(observed, time: time) }
                 if changed { persistEvents(); publishRecords() }
             }
         }

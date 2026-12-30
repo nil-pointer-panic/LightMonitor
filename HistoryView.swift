@@ -35,10 +35,14 @@ struct AppHistoryView: View {
                 Button { self.selected = nil } label: { Label("返回应用列表", systemImage: "chevron.left") }
                     .font(.caption).buttonStyle(.plain).foregroundStyle(palette.controlAccent)
                 ScrollView { AppHistoryDetail(state: state, app: selected, palette: palette) }
-            } else if choices.isEmpty {
-                Text("暂无历史；可在应用详情中添加关注。")
-                    .font(.callout).foregroundStyle(palette.quiet).padding(.vertical, 30)
             } else {
+                Button { selected = .system } label: {
+                    HStack { Label("整机历史", systemImage: "chart.xyaxis.line"); Spacer(); Image(systemName: "chevron.right") }
+                }.buttonStyle(.plain).foregroundStyle(palette.controlAccent).font(.system(size: 12)).padding(.vertical, 4)
+                if choices.isEmpty {
+                    Text("暂无应用历史；可在应用详情中添加关注。")
+                        .font(.callout).foregroundStyle(palette.quiet).padding(.vertical, 20)
+                }
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(choices) { app in
@@ -106,35 +110,34 @@ struct AppHistoryDetail: View {
     let app: HistoryApp
     let palette: PanelPalette
     @State private var minutes = 60
-    @State private var points: [HistoryPoint] = []
+    @State private var charts: [HistoryChartData] = []
+    @State private var partial = false
+    @State private var totals = ""
+    @State private var pressureText = ""
+    @State private var end: Int64 = 0
     @State private var loading = false
     @State private var request = UUID()
-    private var end: Int64 { Int64(floor(Date().timeIntervalSince1970 / 60)) }
-    private var start: Int64 { end - Int64(minutes) + 1 }
+    private var isSystem: Bool { app.id == HistoryApp.system.id }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(app.name).fontWeight(.medium).lineLimit(1)
-                HistoryTrackButton(state: state, app: app, palette: palette)
+                if !isSystem { HistoryTrackButton(state: state, app: app, palette: palette) }
                 Spacer()
                 Button("刷新") { reload() }.disabled(loading)
             }.font(.system(size: 12))
             PanelSegments(label: "历史范围", selection: $minutes, options: [(60, "1 小时"), (1440, "24 小时"), (10080, "7 天")])
             if loading { ProgressView().controlSize(.small) }
-            else if points.isEmpty { Text("该时段暂无已保存样本").font(.caption).foregroundStyle(palette.quiet) }
+            else if charts.isEmpty { Text("该时段暂无已保存样本").font(.caption).foregroundStyle(palette.quiet) }
             else {
-                chart("CPU", metric: \.cpu, color: palette.controlAccent, format: { String(format: "%.1f%%", $0) })
-                chart("内存", metric: \.memory, color: palette.controlAccent, format: { capacity(Int64($0)) })
-                chart("上传", metric: \.up, color: palette.controlAccent, format: { speed($0) })
-                chart("下载", metric: \.down, color: palette.controlAccent, format: { speed($0) })
-                let sent = points.compactMap { $0.values.sent }
-                let received = points.compactMap { $0.values.received }
-                Text("已采集上传 \(sent.isEmpty ? "—" : capacity(Int64(sent.reduce(0,+)))) · 下载 \(received.isEmpty ? "—" : capacity(Int64(received.reduce(0,+))))")
-                    .font(.caption).foregroundStyle(palette.quiet)
+                ForEach(charts) { item in
+                    HistoryChartView(data: item, palette: palette, end: end, minutes: minutes).equatable()
+                }
+                if !totals.isEmpty { Text(totals).font(.caption).foregroundStyle(palette.quiet) }
+                if !pressureText.isEmpty { Text(pressureText).font(.caption).foregroundStyle(palette.quiet) }
             }
-            if points.contains(where: { $0.values.partial }) {
-                Text("部分分钟候选过多，仅保留有限样本。统计并非完整总量。").font(.caption).foregroundStyle(palette.amber)
-            }
+            if partial { Text("部分分钟候选过多，仅保留有限样本。统计并非完整总量。").font(.caption).foregroundStyle(palette.amber) }
+            if !isSystem { Text("应用网络均值来自 nettop 有流量的样本，不等于全时段均速。").font(.caption).foregroundStyle(palette.quiet) }
             Text("仅展示已观察样本；空白不代表 0，非前列应用可能不连续。关闭记录不会删除历史。")
                 .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
             if !state.recordAppHistory { Text("应用历史采集已关闭").font(.caption).foregroundStyle(palette.quiet) }
@@ -148,31 +151,69 @@ struct AppHistoryDetail: View {
         let token = UUID(); request = token; loading = true
         load(app, minutes) { data in
             guard request == token else { return }
-            points = data; loading = false
+            end = Int64(floor(Date().timeIntervalSince1970 / 60))
+            let metrics: [(String, KeyPath<HistoryAggregate, HistoryStats>, (Double) -> String)] = [
+                ("CPU", \.cpu, { String(format: "%.1f%%", $0) }),
+                ("内存", \.memory, { isSystem ? String(format: "%.1f%%", $0) : capacity(Int64($0)) }),
+                ("上传", \.up, { speed($0) }), ("下载", \.down, { speed($0) })
+            ]
+            charts = data.isEmpty ? [] : metrics.map { HistoryChartData(title: $0.0, points: data, metric: $0.1, format: $0.2) }
+            partial = data.contains { $0.values.partial == true }
+            let sent = data.compactMap { $0.values.sent }, received = data.compactMap { $0.values.received }
+            totals = isSystem ? "网络保存速率，不推算流量总量。" : "已采集上传 \(sent.isEmpty ? "—" : capacity(Int64(sent.reduce(0,+)))) · 下载 \(received.isEmpty ? "—" : capacity(Int64(received.reduce(0,+))))"
+            let counts = data.compactMap { $0.values.pressureCounts }.reduce(into: [String:Int]()) { result, next in
+                for (key, count) in next { result[key, default: 0] += count }
+            }
+            pressureText = !isSystem || counts.isEmpty ? "" : "内存压力样本：正常 \(counts["1", default: 0]) · 偏高 \(counts["2", default: 0]) · 紧张 \(counts["4", default: 0])"
+            loading = false
         }
     }
-    private func chart(_ title: String, metric: KeyPath<HistoryAggregate, HistoryStats>, color: Color,
-                       format: (Double) -> String) -> some View {
-        let data = points.map { ($0.minute, $0.values[keyPath: metric]) }
-        let maximum = max(1, data.compactMap { $0.1.peak }.max() ?? 0)
+}
+
+// Derived once per explicit query. The Equatable canvas prevents repeated full
+// series path construction when parent live sampling publishes unrelated state.
+struct HistoryChartData: Identifiable {
+    let id = UUID()
+    let title: String
+    let data: [(Int64, HistoryStats)]
+    let maximum: Double
+    let average: String
+    let peak: String
+    init(title: String, points: [HistoryPoint], metric: KeyPath<HistoryAggregate, HistoryStats>, format: (Double) -> String) {
+        self.title = title
+        data = points.map { ($0.minute, $0.values[keyPath: metric]) }
+        maximum = max(1, data.compactMap { $0.1.peak }.max() ?? 0)
         let count = data.reduce(0) { $0 + $1.1.count }
         let sum = data.reduce(0.0) { $0 + $1.1.sum }
-        let average = count > 0 ? format(sum / Double(count)) : "—"
-        let peak = data.compactMap { $0.1.peak }.max().map(format) ?? "—"
-        return VStack(alignment: .leading, spacing: 4) {
+        average = count > 0 ? format(sum / Double(count)) : "—"
+        peak = data.compactMap { $0.1.peak }.max().map(format) ?? "—"
+    }
+}
+
+struct HistoryChartView: View, Equatable {
+    let data: HistoryChartData
+    let palette: PanelPalette
+    let end: Int64
+    let minutes: Int
+    static func ==(left: Self, right: Self) -> Bool {
+        left.data.id == right.data.id && left.palette.isDark == right.palette.isDark && left.end == right.end && left.minutes == right.minutes
+    }
+    var body: some View {
+        let color = palette.controlAccent
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(title).fontWeight(.medium); Spacer()
-                Text("均值 \(average)  峰值 \(peak)").foregroundStyle(palette.quiet)
+                Text(data.title).fontWeight(.medium); Spacer()
+                Text("样本均值 \(data.average)  峰值 \(data.peak)").foregroundStyle(palette.quiet)
             }.font(.caption).monospacedDigit()
             Canvas { context, size in
-                let lower = start, upper = end
+                let lower = end - Int64(minutes) + 1, upper = end
                 var averagePath = Path(), peakPath = Path()
                 var previous: Int64?
-                for (minute, stats) in data {
+                for (minute, stats) in data.data {
                     guard let value = stats.average, let high = stats.peak, minute >= lower, minute <= upper else { previous = nil; continue }
                     let x = size.width * CGFloat(Double(minute - lower) / Double(max(1, upper - lower)))
-                    let y = size.height - size.height * CGFloat(value / maximum)
-                    let highY = size.height - size.height * CGFloat(high / maximum)
+                    let y = size.height - size.height * CGFloat(value / data.maximum)
+                    let highY = size.height - size.height * CGFloat(high / data.maximum)
                     let a = CGPoint(x: x, y: y), p = CGPoint(x: x, y: highY)
                     if previous == minute - 1 { averagePath.addLine(to: a); peakPath.addLine(to: p) }
                     else { averagePath.move(to: a); peakPath.move(to: p); averagePath.addEllipse(in: CGRect(x: x-1, y: y-1, width: 2, height: 2)); averagePath.move(to: a) }

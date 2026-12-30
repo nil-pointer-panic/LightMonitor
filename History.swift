@@ -24,11 +24,13 @@ struct HistoryApp: Identifiable, Codable, Equatable {
         self.name = String(name.prefix(120))
     }
 
+    static let system = Self(id: "@system", name: "整机历史")
+
     static func loadTracked() -> [Self] {
         guard let bytes = UserDefaults.standard.data(forKey: "historyTrackedApps"),
               let decoded = try? JSONDecoder().decode([Self].self, from: bytes) else { return [] }
         var seen = Set<String>()
-        return Array(decoded.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }.prefix(10))
+        return Array(decoded.filter { !$0.id.isEmpty && $0.id != Self.system.id && seen.insert($0.id).inserted }.prefix(10))
     }
 }
 
@@ -58,7 +60,7 @@ struct HistoryAggregate: Codable {
     var memory = HistoryStats() // application physical footprint bytes; system memory uses %
     var pressure = HistoryStats() // retained peak and count only; not a numeric utilization rate
     private(set) var pressureCounts: [String: Int]? // categories, not a pressure average
-    var partial = false // candidate trimming or attribution coverage limited
+    var partial: Bool? // candidate trimming or attribution coverage limited
     mutating func addPressure(_ level: Double?) {
         guard let level, [1.0, 2.0, 4.0].contains(level) else { return }
         pressure.add(level)
@@ -83,7 +85,7 @@ struct HistoryAggregate: Codable {
             for (key, count) in counts { combined[key, default: 0] += count }
             pressureCounts = combined
         }
-        partial = partial || other.partial
+        partial = partial == true || other.partial == true
         up.merge(other.up); down.merge(other.down)
         if let value = other.sent { sent = (sent ?? 0) + value }
         if let value = other.received { received = (received ?? 0) + value }
@@ -193,7 +195,7 @@ struct HistoryAccumulator {
         guard let date = minute else { return nil }
         let selected = Self.select(rows, tracked: minuteTracked).map { row -> HistoryAppRow in
             var updated = row
-            updated.values.partial = updated.values.partial || trimmed
+            updated.values.partial = updated.values.partial == true || trimmed
             return updated
         }
         let result = HistoryMinute(minute: date, system: system.observed ? system : nil,

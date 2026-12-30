@@ -104,12 +104,13 @@ struct LoadRecorder {
         if let last, time <= last || time - last > 8 { reset() }
         let previous = last
         last = time
-        if let cpu, cpu.isFinite, (85...100).contains(cpu) {
+        let validCPU = cpu.map { $0.isFinite && (0...100).contains($0) } ?? false
+        if let cpu, validCPU, cpu >= 85 {
             if cpuStart == nil { cpuStart = time; cpuPeak = cpu }
             cpuPeak = max(cpuPeak, cpu)
             update(activeCPU, peak: cpuPeak, time: time)
         } else {
-            close(activeCPU, at: cpu == nil ? previous ?? time : time, interrupted: cpu == nil || !(cpu?.isFinite ?? false) || !(0...100).contains(cpu ?? -1))
+            close(activeCPU, at: validCPU ? time : previous ?? time, interrupted: !validCPU)
             cpuStart = nil; activeCPU = nil; cpuPeak = 0; primed = false
         }
         if pressure == .warning || pressure == .critical {

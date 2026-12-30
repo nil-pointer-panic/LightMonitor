@@ -21,6 +21,30 @@ extension MonitorChecks {
         precondition(bucket.system?.pressureCounts?["2"] == 1)
         precondition(bucket.apps.first { $0.app.id == first.id }?.values.sent == 10)
         precondition(bucket.apps.first { $0.app.id == tracked.id }?.values.sent == nil)
+        var crowded = HistoryAccumulator()
+        crowded.tracked = [first.id]
+        _ = crowded.advance(at: date)
+        crowded.recordApps((0..<500).map { AppUsage(path: "/fixture/B\($0).app", bytes: UInt64($0), cpuPercent: Double($0 % 100)) })
+        crowded.recordApps([apps[0]])
+        let limited = crowded.flush()!
+        precondition(limited.apps.count <= HistoryAccumulator.rowLimit && limited.apps.allSatisfy { $0.values.partial == true })
+        precondition(limited.apps.contains { $0.app.id == first.id })
+        var recorder = LoadRecorder()
+        func tick(_ time: Double, _ cpu: Double?, _ pressure: Pressure = .normal) {
+            _ = recorder.sample(cpu: cpu, pressure: pressure, at: time) { [apps[39]] }
+            _ = recorder.drainChanges()
+        }
+        tick(1, 90); tick(6, 90); tick(11, 90); tick(16, 99); tick(21, .nan)
+        precondition(recorder.events.first?.interrupted == true && recorder.events.first?.duration == 15)
+        // An ongoing CPU event is retained through > 20 independent pressure events.
+        var t = 26.0
+        tick(t, 90); t += 5; tick(t, 90); t += 5; tick(t, 90)
+        let active = recorder.events.first!.id
+        for _ in 0..<25 {
+            for _ in 0..<3 { t += 5; tick(t, 90, .critical) }
+            t += 5; tick(t, 90)
+        }
+        precondition(recorder.events.count == 20 && recorder.events.contains { $0.id == active && $0.ended == nil })
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("history.sqlite")
@@ -36,6 +60,9 @@ extension MonitorChecks {
             try db.save(partial, now: now)
             let merged = try db.points(appID: first.id, now: now, minutes: 10080)
             precondition(merged.count == 1 && merged[0].values.sent == 20 && merged[0].values.cpu.count == 2)
+            let systemPoints = try db.points(appID: HistoryApp.system.id, now: now, minutes: 60)
+            precondition(systemPoints.count == 1 && systemPoints[0].values.pressureCounts?["2"] == 2 && systemPoints[0].values.sent == nil)
+            try db.verify()
             let event = LoadEvent(kind: "cpu", started: date, date: date, lastObserved: date, peak: 90, apps: ["Synthetic"])
             try db.saveEvents([event], now: now)
             let events = try db.events(now: now)

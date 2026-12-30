@@ -48,6 +48,9 @@ final class HistoryDatabase {
                     try execute("PRAGMA user_version=1")
                 }
             }
+            if version == 1 {
+                try execute("CREATE TABLE IF NOT EXISTS history_batch(id TEXT PRIMARY KEY,minute INTEGER NOT NULL)")
+            }
             let pageSize = max(1, try scalar("PRAGMA page_size"))
             // Leave room for transaction journal and small metadata. Actual file
             // + sidecars are also checked; this is a target, not a hard FS quota.
@@ -247,7 +250,22 @@ final class HistoryDatabase {
     private func pruneForRead(_ now: Int64) throws {
         if lastPruned == nil || now - lastPruned! >= 60 || now < lastPruned! { try prune(now: now) }
     }
-    func verify() throws { _ = try scalar("SELECT COUNT(*) FROM anomaly"); guard diskBytes() <= Self.targetBytes else { throw HistoryFailure.capacity } }
+    func verify() throws {
+        _ = try scalar("SELECT COUNT(*) FROM anomaly")
+        guard diskBytes() <= Self.targetBytes else { throw HistoryFailure.capacity }
+        try transaction {
+            let id = UUID().uuidString
+            try statement("INSERT INTO history_batch VALUES(?,?)") { stmt in
+                try bind(id, at: 1, to: stmt)
+                try check(sqlite3_bind_int64(stmt, 2, Int64.min))
+                try done(stmt)
+            }
+            try statement("DELETE FROM history_batch WHERE id=?") { stmt in
+                try bind(id, at: 1, to: stmt)
+                try done(stmt)
+            }
+        }
+    }
     func events(now: Int64) throws -> [LoadEvent] {
         try pruneForRead(now)
         return try statement("SELECT payload FROM anomaly WHERE confirmed >= ? AND confirmed < ? ORDER BY confirmed DESC, id LIMIT 1000") { stmt in
@@ -282,10 +300,14 @@ final class HistoryDatabase {
     }
     func points(appID: String, now: Int64, minutes: Int) throws -> [HistoryPoint] {
         try pruneForRead(now)
-        return try statement("SELECT minute,payload FROM app_minute WHERE app_id=? AND minute BETWEEN ? AND ? ORDER BY minute LIMIT 10080") { stmt in
-            try bind(appID, at: 1, to: stmt)
-            try check(sqlite3_bind_int64(stmt, 2, now - Int64(max(1, min(10080, minutes))) + 1))
-            try check(sqlite3_bind_int64(stmt, 3, now))
+        let system = appID == HistoryApp.system.id
+        let sql = system ? "SELECT minute,payload FROM system_minute WHERE minute BETWEEN ? AND ? ORDER BY minute LIMIT 10080" :
+            "SELECT minute,payload FROM app_minute WHERE app_id=? AND minute BETWEEN ? AND ? ORDER BY minute LIMIT 10080"
+        return try statement(sql) { stmt in
+            let offset: Int32 = system ? 0 : 1
+            if !system { try bind(appID, at: 1, to: stmt) }
+            try check(sqlite3_bind_int64(stmt, offset + 1, now - Int64(max(1, min(10080, minutes))) + 1))
+            try check(sqlite3_bind_int64(stmt, offset + 2, now))
             var result: [HistoryPoint] = []
             var rc = sqlite3_step(stmt)
             while rc == SQLITE_ROW {
