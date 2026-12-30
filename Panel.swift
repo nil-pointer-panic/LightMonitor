@@ -24,6 +24,14 @@ final class PanelState: ObservableObject {
         }
     }
     @Published var pinned = false
+    @Published var backgroundTrend = UserDefaults.standard.object(forKey: "backgroundTrend") as? Bool ?? true {
+        didSet {
+            guard oldValue != backgroundTrend else { return }
+            UserDefaults.standard.set(backgroundTrend, forKey: "backgroundTrend")
+            configureBackgroundTrend?(backgroundTrend)
+        }
+    }
+    var configureBackgroundTrend: ((Bool) -> Void)?
     @Published var collectTraffic = UserDefaults.standard.bool(forKey: "collectTraffic") {
         didSet { configureRecords?(collectTraffic, recordLoad) }
     }
@@ -90,7 +98,7 @@ final class PanelState: ObservableObject {
     @Published var result = ""
     var scan: (() -> Void)?
     var trash: (() -> Void)?
-    var rate: Rate? { history.rate }
+    @Published var rate: Rate?
 
     func updateReviews(_ found: [Review], installed: Set<String>) {
         let superseded = Set(found.map { $0.app.id.lowercased() })
@@ -366,7 +374,8 @@ struct TrendChart: View {
                     for point in samples {
                         guard let value = point[keyPath: key] else { stroke(); continue }
                         // Break the line when sampling paused, e.g. while the panel was closed.
-                        if let previous, point.time - previous > 6 { stroke() }
+                        if let previous, Trend.hasGap(previous: previous, next: point.time,
+                                                       maximum: graphics != nil ? 6 : metric == .network || metric == .disk ? 6 : 8) { stroke() }
                         previous = point.time
                         let x = 2 + (1 - (end - point.time) / window.duration) * (size.width - 4)
                         let y = 2 + height * (1 - min(1, max(0, value / ceiling)))

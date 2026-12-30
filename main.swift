@@ -52,6 +52,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var capacityTimer: DispatchSourceTimer?
     private var fastTimerRunning = false
     private var backgroundTimerRunning = false
+    private var backgroundTrend = true // sampling queue only
+    private var lastCoreWallTime: TimeInterval?
+    private var lastNetworkWallTime: TimeInterval?
+    private var liveRate: Rate? // main thread only
     private var trafficMonitor: AppTrafficMonitor?
     private var collectTraffic = false
     private var recordLoad = false
@@ -100,6 +104,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.configureWatcher(enabled: enabled)
         }
         configureWatcher(enabled: defaults.bool(forKey: "uninstallWatcherEnabled"))
+        backgroundTrend = state.backgroundTrend
+        state.configureBackgroundTrend = { [weak self] enabled in
+            guard let self else { return }
+            self.queue.async {
+                self.backgroundTrend = enabled
+                if !enabled && !self.detailsOpen { self.markPausedTrends() }
+                self.updateTimers()
+            }
+        }
         collectTraffic = state.collectTraffic
         recordLoad = state.recordLoad
         state.configureRecords = { [weak self] traffic, load in
@@ -137,8 +150,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configureCapacity()
         let background = DispatchSource.makeTimerSource(queue: queue)
         background.setEventHandler { [weak self] in
-            guard let self, self.backgroundTimerRunning, !self.detailsOpen else { return }
-            self.sample(networkDue: false, metricsDue: true)
+            guard let self, self.backgroundTimerRunning else { return }
+            self.sample(networkDue: false, metricsDue: true, detailDue: false)
         }
         backgroundMetrics = background
         background.resume()
@@ -146,7 +159,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.setEventHandler { [weak self] in
             guard let self, self.fastTimerRunning else { return }
-            self.sample(networkDue: true, metricsDue: self.detailsOpen)
+            self.sample(networkDue: self.backgroundTrend || self.detailsOpen || self.menu.items.contains(.network), metricsDue: false, detailDue: self.detailsOpen)
         }
         self.timer = timer
         timer.resume()
@@ -157,7 +170,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Leave existing deadlines alone when the panel opens or closes. Only
     // start a timer for a previously unmonitored metric on its next interval.
     private func updateTimers(initial: Bool = false) {
-        let fast = detailsOpen || menu.items.contains(.network)
+        let fast = detailsOpen || backgroundTrend || menu.items.contains(.network)
         if fast != fastTimerRunning {
             fastTimerRunning = fast
             if fast {
@@ -165,17 +178,34 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {
                 timer?.schedule(deadline: .distantFuture)
                 network = NetworkSampler()
-                DispatchQueue.main.async { self.history.network.append(nil, at: Date.timeIntervalSinceReferenceDate) }
+                lastNetworkWallTime = nil
+                DispatchQueue.main.async {
+                    self.liveRate = nil
+                    self.state.rate = nil
+                    self.history.network.append(nil, at: Date.timeIntervalSinceReferenceDate)
+                    self.showStatus()
+                }
             }
         }
-        let background = recordLoad || collectTraffic || menu.items.contains { $0 != .network && $0 != .disk }
+        let background = detailsOpen || backgroundTrend || recordLoad || collectTraffic || menu.items.contains { $0 != .network && $0 != .disk }
         if background != backgroundTimerRunning {
             backgroundTimerRunning = background
             if background {
                 backgroundMetrics?.schedule(deadline: initial ? .now() : .now() + 5, repeating: 5, leeway: .milliseconds(150))
             } else {
                 backgroundMetrics?.schedule(deadline: .distantFuture)
+                cpu = CPUSampler()
+                lastCoreWallTime = nil
             }
+        }
+    }
+
+    private func markPausedTrends() {
+        DispatchQueue.main.async {
+            let time = Date.timeIntervalSinceReferenceDate
+            self.history.cpu.append(nil, at: time)
+            self.history.memory.append(nil, at: time)
+            self.history.network.append(nil, at: time)
         }
     }
 
@@ -186,7 +216,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showStatus() {
         guard let button = bar.button else { return }
-        let reading = snapshot.readings(layout: state.menu, disk: state.volume, rate: history.rate)
+        let reading = snapshot.readings(layout: state.menu, disk: state.volume, rate: liveRate)
         guard drawn != reading else { return }
         drawn = reading
         button.image = reading.image()
@@ -203,6 +233,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pendingOpen = nil
         guard !panel.isVisible, let button = bar.button, let window = button.window else { return }
         state.metrics = snapshot
+        state.rate = liveRate
         history.end = Date.timeIntervalSinceReferenceDate
         state.history = history
         guard panel.present(at: button) else {
@@ -229,7 +260,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         queue.async {
             self.detailsOpen = false
+            if !self.backgroundTrend { self.markPausedTrends() }
             self.resetDetailSampling(to: .none)
+            DispatchQueue.main.async {
+                let time = Date.timeIntervalSinceReferenceDate
+                self.history.disk.append(nil, at: time)
+                if !self.state.menu.items.contains(.temperature) { self.history.temperature.append(nil, at: time) }
+                if !self.state.menu.items.contains(.fans) { self.history.fans.append(nil, at: time) }
+            }
             self.updateTimers()
         }
         state.pinned = false
@@ -364,23 +402,34 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func sample(networkDue: Bool, metricsDue: Bool) {
+    private func sample(networkDue: Bool, metricsDue: Bool, detailDue: Bool) {
         let time = Date.timeIntervalSinceReferenceDate
-        let cpuDue = metricsDue && (detailsOpen || recordLoad || menu.items.contains(.cpu))
-        let memoryDue = metricsDue && (detailsOpen || menu.items.contains(.memory))
-        let diskDue = metricsDue && detailsOpen && demand != .none && demand != .records
-        let temperature = metricsDue && (detailsOpen || menu.items.contains(.temperature))
-        let fans = metricsDue && (detailsOpen || menu.items.contains(.fans))
+        let ordinaryTrend = backgroundTrend || detailsOpen
+        let cpuDue = metricsDue && (ordinaryTrend || recordLoad || menu.items.contains(.cpu))
+        let memoryDue = metricsDue && (ordinaryTrend || menu.items.contains(.memory))
+        let diskDue = detailDue && demand != .none && demand != .records
+        // Detailed sensor/rank reads remain visibility-gated. If explicitly
+        // requested in the menu they are sampled on the core five-second tick.
+        let temperature = (detailDue && demand == .cpu && !menu.items.contains(.temperature))
+            || (metricsDue && menu.items.contains(.temperature))
+        let fans = (detailDue && demand == .cpu && !menu.items.contains(.fans))
+            || (metricsDue && menu.items.contains(.fans))
+        if cpuDue {
+            if let previous = lastCoreWallTime, time - previous > 15 || time < previous { cpu = CPUSampler() }
+            lastCoreWallTime = time
+            latest.cpu = cpu.read()
+        }
+        if networkDue {
+            if let previous = lastNetworkWallTime, time - previous > 15 || time < previous { network = NetworkSampler() }
+            lastNetworkWallTime = time
+        }
         let rate = networkDue ? network.read() : nil
         let activity = diskDue ? diskActivity.read() : nil
         if metricsDue {
-            if cpuDue { latest.cpu = cpu.read() }
-            if detailsOpen || recordLoad || menu.items.contains(.pressure) {
+            if ordinaryTrend || recordLoad || menu.items.contains(.pressure) {
                 latest.pressure = Pressure(rawValue: pressureLevel() ?? 0) ?? .unknown
             }
-            if memoryDue {
-                latest.memory = MemoryUsage.read(includeSwap: detailsOpen)
-            }
+            if memoryDue { latest.memory = MemoryUsage.read(includeSwap: detailsOpen) }
             if collectTraffic || demand == .network { updateTraffic() }
             if recordLoad {
                 let changed = recorder.sample(cpu: latest.cpu, pressure: latest.pressure, at: time) {
@@ -388,7 +437,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 if changed { publishRecords() }
             }
-            if temperature || fans { latest.hardware = Hardware.read(temperature: temperature, fans: fans) }
+        }
+        if temperature || fans {
+            let observed = Hardware.read(temperature: temperature, fans: fans)
+            latest.hardware = Hardware(temperature: temperature ? observed.temperature : latest.hardware?.temperature,
+                                       fans: fans ? observed.fans : latest.hardware?.fans, chip: observed.chip)
         }
         let metrics = latest
         DispatchQueue.main.async {
@@ -396,20 +449,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.history.end = time
             if temperature { self.history.temperature.append(metrics.hardware?.temperature, at: time) }
             if fans { self.history.fans.append(metrics.hardware?.fans?.compactMap { $0 }.max(), at: time) }
-            if cpuDue { self.history.cpu.append(metrics.cpu, at: time) }
-            if memoryDue { self.history.memory.append(metrics.memory?.percent, at: time) }
+            if ordinaryTrend && cpuDue { self.history.cpu.append(metrics.cpu, at: time) }
+            if ordinaryTrend && memoryDue { self.history.memory.append(metrics.memory?.percent, at: time) }
             if diskDue { self.history.disk.append(activity?.read, activity?.write, at: time) }
-            if networkDue { self.history.network.append(rate?.up, rate?.down, at: time) }
+            if networkDue {
+                self.liveRate = rate
+                if ordinaryTrend { self.history.network.append(rate?.up, rate?.down, at: time) }
+            }
             if self.panel.isVisible {
-                if metricsDue {
-                    self.state.metrics = metrics
-                    if self.state.page == .device { self.state.device.tick() }
-                }
+                if metricsDue || temperature || fans { self.state.metrics = metrics }
+                if networkDue { self.state.rate = rate }
+                if detailDue && self.state.page == .device { self.state.device.tick() }
                 self.state.history = self.history
             }
             self.showStatus()
         }
-        if metricsDue && detailsOpen { details() }
+        if detailDue { details() }
     }
 
     private func configureWatcher(enabled: Bool) {

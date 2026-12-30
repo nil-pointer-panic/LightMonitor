@@ -163,10 +163,17 @@ struct Trend {
 
     mutating func append(_ primary: Double?, _ secondary: Double? = nil, at time: TimeInterval) {
         if let last = storage.last, time < last.time { self = Trend() }
-        if let last = storage.last, time - last.time < 0.5 { storage.removeLast() }
+        if let last = storage.last, time - last.time < 0.5,
+           primary != nil || secondary != nil, last.primary != nil || last.secondary != nil { storage.removeLast() }
+        if let last = storage.last, primary == nil, secondary == nil,
+           last.primary == nil, last.secondary == nil { return }
         while head < storage.count && time - storage[head].time > 3600 { head += 1 }
         if head >= 256 { storage.removeFirst(head); head = 0 }
         storage.append(Point(time: time, primary: primary, secondary: secondary))
+    }
+
+    static func hasGap(previous: TimeInterval, next: TimeInterval, maximum: TimeInterval) -> Bool {
+        next < previous || next - previous > maximum
     }
 
     static func lowerBound(_ samples: ArraySlice<Point>, _ time: TimeInterval) -> Int {

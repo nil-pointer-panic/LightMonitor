@@ -44,6 +44,10 @@ struct MenuEditor: View {
                             .offset(y: dragging?.0 == item ? dragging?.1 ?? 0 : 0)
                     }
                 }
+                Divider()
+                Toggle("后台趋势", isOn: $state.backgroundTrend).toggleStyle(.switch)
+                Text("开启后，CPU 与内存每 5 秒、整机网速每 2 秒持续记录；关闭后收起面板仅保留菜单栏实时读数与独立开启的记录功能。")
+                    .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
                 Text("至少保留一项。风扇显示最高转速，磁盘沿用容量刷新设置。菜单栏空间不足时可切换到精简模式。")
                     .font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 16).padding(.vertical, 10)
