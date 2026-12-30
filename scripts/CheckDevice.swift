@@ -10,6 +10,15 @@ func checkDevice() throws {
                                             "NominalChargeCapacity": 4500, "CycleCount": 16]])
     precondition(battery.charge == 60 && battery.health == 90 && battery.cycles == 16)
     precondition(battery.watts == -12 && battery.minutes == 140)
+    precondition(battery.healthEstimated && battery.condition == nil)
+    let reported = BatteryReading(source: ["BatteryHealth": "Good"], registry: [
+        "MaximumCapacityPercent": 101, "BatteryData": ["MaximumCapacityPercent": 96,
+        "DesignCapacity": 5000, "NominalChargeCapacity": 4200]])
+    precondition(reported.health == 96 && !reported.healthEstimated && reported.condition == "正常")
+    let fallback = BatteryReading(source: [:], registry: ["MaximumCapacityPercent": 0,
+       "DesignCapacity": -10, "NominalChargeCapacity": 0,
+       "BatteryData": ["DesignCapacity": 5000, "AppleRawMaxCapacity": 4800]])
+    precondition(fallback.health == 96 && fallback.healthEstimated && fallback.condition == nil)
     let ac = BatteryReading(source: ["Power Source State": "AC Power", "Time to Empty": 360],
                             registry: ["MaxCapacity": 100, "DesignCapacity": 5000])
     precondition(ac.health == nil && ac.minutes == nil && ac.watts == nil)

@@ -41,6 +41,14 @@ struct DeviceView: View {
         }
     }
 
+    private func batteryMetric(_ title: String, value: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(palette.quiet)
+            Text(value.map { String(format: "%.0f%%", $0) } ?? "—")
+                .font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func note(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
     }
@@ -64,8 +72,12 @@ struct DeviceView: View {
 
         card("电池", "battery.75", note: model.battery?.state ?? "") {
             if let b = model.battery {
-                row("当前电量", b.charge.map { String(format: "%.0f%%", $0) } ?? "—")
-                row("最大容量估计", b.health.map { String(format: "%.0f%%", $0) } ?? "—")
+                HStack(spacing: 18) {
+                    batteryMetric("电池健康" + (b.healthEstimated ? "（估算）" : ""), value: b.health)
+                    Divider().frame(height: 34)
+                    batteryMetric("当前电量", value: b.charge)
+                }
+                if let condition = b.condition { row("电池状况", condition) }
                 row("循环次数", b.cycles.map { String($0) } ?? "—")
                 row("电池功率", b.watts.map { value in
                     let direction = value < 0 ? "放电 " : value > 0 ? "充电 " : ""
