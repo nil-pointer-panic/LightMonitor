@@ -65,12 +65,15 @@ struct BatteryReading {
         }
         // Only show known conditions explicitly reported by the power source.
         // Health percentage by itself cannot establish a service condition.
-        switch source["BatteryHealth"] as? String ?? source["Battery Health"] as? String {
-        case "Good", "Normal": condition = "正常"
-        case "Fair", "Poor", "Check Battery", "Service Recommended", "Service Battery", "Replace Soon", "Replace Now":
-            condition = "建议检查或维修"
-        default: condition = nil
+        func recognizedCondition(_ value: Any?) -> String? {
+            switch value as? String {
+            case "Good", "Normal": return "正常"
+            case "Fair", "Poor", "Check Battery", "Service Recommended", "Service Battery", "Replace Soon", "Replace Now":
+                return "建议检查或维修"
+            default: return nil
+            }
         }
+        condition = recognizedCondition(source["BatteryHealth"]) ?? recognizedCondition(source["Battery Health"])
         cycles = value("CycleCount").flatMap { (0...100000).contains($0.intValue) ? $0.intValue : nil }
         if let mv = value("Voltage")?.doubleValue, (1000...30000).contains(mv),
            let raw = (value("InstantAmperage") ?? value("Amperage"))?.int64Value {

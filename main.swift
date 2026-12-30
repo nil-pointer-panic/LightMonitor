@@ -85,6 +85,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.action = #selector(toggle)
             dot.attach(to: button)
         }
+        latest.hardware = Hardware.read(temperature: false, fans: false)
+        snapshot = latest
+        state.metrics = latest
         showStatus()
         menu = state.menu
         state.menuChanged = { [weak self] layout in
@@ -179,10 +182,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 timer?.schedule(deadline: .distantFuture)
                 network = NetworkSampler()
                 lastNetworkWallTime = nil
+                let pauseTime = Date.timeIntervalSinceReferenceDate
                 DispatchQueue.main.async {
                     self.liveRate = nil
                     self.state.rate = nil
-                    self.history.network.append(nil, at: Date.timeIntervalSinceReferenceDate)
+                    self.history.network.append(nil, at: pauseTime)
                     self.showStatus()
                 }
             }
@@ -201,8 +205,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func markPausedTrends() {
+        let time = Date.timeIntervalSinceReferenceDate
         DispatchQueue.main.async {
-            let time = Date.timeIntervalSinceReferenceDate
             self.history.cpu.append(nil, at: time)
             self.history.memory.append(nil, at: time)
             self.history.network.append(nil, at: time)
@@ -262,11 +266,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.detailsOpen = false
             if !self.backgroundTrend { self.markPausedTrends() }
             self.resetDetailSampling(to: .none)
+            let time = Date.timeIntervalSinceReferenceDate
+            let pauseTemperature = !self.menu.items.contains(.temperature)
+            let pauseFans = !self.menu.items.contains(.fans)
             DispatchQueue.main.async {
-                let time = Date.timeIntervalSinceReferenceDate
                 self.history.disk.append(nil, at: time)
-                if !self.state.menu.items.contains(.temperature) { self.history.temperature.append(nil, at: time) }
-                if !self.state.menu.items.contains(.fans) { self.history.fans.append(nil, at: time) }
+                if pauseTemperature { self.history.temperature.append(nil, at: time) }
+                if pauseFans { self.history.fans.append(nil, at: time) }
             }
             self.updateTimers()
         }
@@ -410,10 +416,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let diskDue = detailDue && demand != .none && demand != .records
         // Detailed sensor/rank reads remain visibility-gated. If explicitly
         // requested in the menu they are sampled on the core five-second tick.
-        let temperature = (detailDue && demand == .cpu && !menu.items.contains(.temperature))
-            || (metricsDue && menu.items.contains(.temperature))
-        let fans = (detailDue && demand == .cpu && !menu.items.contains(.fans))
-            || (metricsDue && menu.items.contains(.fans))
+        let overviewVisible = detailsOpen && demand != .none && demand != .records
+        let temperature = metricsDue && (overviewVisible || menu.items.contains(.temperature))
+        let fans = metricsDue && (overviewVisible || menu.items.contains(.fans))
         if cpuDue {
             if let previous = lastCoreWallTime, time - previous > 15 || time < previous { cpu = CPUSampler() }
             lastCoreWallTime = time
