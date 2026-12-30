@@ -54,6 +54,23 @@ struct VisiblePanel {
         Thread.sleep(forTimeInterval: 0.4)
     }
 
+    func checkDeviceTab(network: Bool) throws {
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: png) }
+        try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(id), png.path])
+        guard let image = NSBitmapImageRep(data: try Data(contentsOf: png)) else { throw CheckFailure("No panel") }
+        func tint(_ x: CGFloat) -> CGFloat {
+            let color = image.colorAt(x: Int(x * CGFloat(image.pixelsWide) / frame.width),
+                                      y: Int(61 * CGFloat(image.pixelsHigh) / frame.height))!.usingColorSpace(.sRGB)!
+            return color.blueComponent - color.redComponent
+        }
+        let hardwareTint = tint(153), networkTint = tint(197)
+        print("Device tab tints", hardwareTint, networkTint)
+        guard (network ? networkTint - hardwareTint : hardwareTint - networkTint) > 0.045 else {
+            throw CheckFailure("Device tab selection mismatch")
+        }
+    }
+
     func checkCornersAndReadColors() throws -> (surface: CGFloat, cpuTab: CGFloat, memoryTab: CGFloat, pin: CGFloat) {
         let png = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: png) }
@@ -174,7 +191,17 @@ func check(_ appURL: URL) throws {
     for (index, expectedDark) in [true, false, automatic].enumerated() {
         reopened.click(x: reopened.frame.width - 30, y: 19)
         if index < 2 { try capture(index == 0 ? "monitor-panel-dark" : "monitor-panel") }
-        for x in [48, reopened.frame.width - 95] as [CGFloat] {
+        reopened.click(x: 46, y: reopened.frame.height - 17)
+        try reopened.checkDeviceTab(network: false)
+        if index == 0 { try measure("hardware-open", pid) }
+        if index < 2 { try capture(index == 0 ? "hardware-dark" : "hardware") }
+        reopened.click(x: 210, y: 61)
+        try reopened.checkDeviceTab(network: true)
+        guard output("/usr/bin/pgrep", ["-P", String(pid), "-x", "ping"]).isEmpty else {
+            throw CheckFailure("Unexpected automatic ping")
+        }
+        reopened.click(x: 53, y: 19)
+        for x in [reopened.frame.width - 95] as [CGFloat] {
             reopened.click(x: x, y: reopened.frame.height - 17)
             let colors = try reopened.checkCornersAndReadColors()
             guard colors.cpuTab > colors.memoryTab + 0.055 else {
@@ -236,7 +263,8 @@ func check(_ appURL: URL) throws {
     try capture("menu-settings")
     if FileManager.default.fileExists(atPath: "dist") {
         try run("/usr/bin/zip", ["-j", "dist/panel-previews.zip", "work/monitor-panel.png",
-                                "work/monitor-panel-dark.png", "work/network.png", "work/records.png", "work/menu-settings.png"])
+                                "work/monitor-panel-dark.png", "work/network.png", "work/records.png", "work/menu-settings.png",
+                                "work/hardware.png", "work/hardware-dark.png"])
     }
 }
 

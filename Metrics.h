@@ -17,3 +17,6 @@ typedef struct { uint32_t user, system, nice, idle; } CPUCounts;
 int cpu_counts(CPUCounts *output);
 int memory_used(uint64_t *bytes);
 int same_user_process(int pid, uint64_t start_ticks);
+
+typedef void (*DriveVisitor)(const char *, const uint8_t *, void *);
+void read_nvme_health(DriveVisitor visit, void *context);

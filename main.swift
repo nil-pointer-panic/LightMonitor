@@ -180,6 +180,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        state.device.close()
         queue.sync { trafficMonitor?.stop() }
     }
 
@@ -400,7 +401,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if diskDue { self.history.disk.append(activity?.read, activity?.write, at: time) }
             if networkDue { self.history.network.append(rate?.up, rate?.down, at: time) }
             if self.panel.isVisible {
-                if metricsDue { self.state.metrics = metrics }
+                if metricsDue {
+                    self.state.metrics = metrics
+                    if self.state.page == .device { self.state.device.tick() }
+                }
                 self.state.history = self.history
             }
             self.showStatus()
