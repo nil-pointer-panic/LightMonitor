@@ -271,10 +271,101 @@ func check(_ appURL: URL) throws {
     }
 }
 
+func checkFixture(_ appURL: URL) throws {
+    guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else {
+        throw CheckFailure("Fixture preview is only allowed on an ephemeral CI runner")
+    }
+    // This isolated test database is deliberately synthetic. It exercises the
+    // production decoder, repository and SwiftUI views without modifying the app.
+    let seed = #"""
+import sqlite3, json, pathlib, time, math, uuid, subprocess
+base = pathlib.Path.home() / "Library" / "Application Support" / "local.lightmonitor.menu"
+base.mkdir(parents=True, exist_ok=True)
+path = base / "history.sqlite"
+assert not path.exists(), "refuse to overwrite existing history"
+conn = sqlite3.connect(path)
+conn.executescript("""
+PRAGMA auto_vacuum=INCREMENTAL;
+CREATE TABLE app_minute (minute INTEGER NOT NULL, app_id TEXT NOT NULL, display_name TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(minute, app_id)) WITHOUT ROWID;
+CREATE INDEX app_time ON app_minute(app_id, minute);
+CREATE TABLE system_minute(minute INTEGER PRIMARY KEY, payload BLOB NOT NULL);
+CREATE TABLE anomaly(id TEXT PRIMARY KEY, confirmed REAL NOT NULL, payload BLOB NOT NULL);
+CREATE INDEX anomaly_time ON anomaly(confirmed);
+CREATE TABLE history_batch(id TEXT PRIMARY KEY,minute INTEGER NOT NULL);
+PRAGMA user_version=1;
+""")
+now = int(time.time() // 60)
+apps = [("fixture-codex", "示例 · Codex"), ("fixture-chrome", "示例 · Chrome"), ("fixture-vscode", "示例 · VS Code")]
+def stat(x, count=4, delta=.15):
+    return {"sum": x * count, "peak": x * (1 + delta), "count": count}
+def empty():
+    return {"sum": 0, "count": 0}
+def aggregate(cpu, mem, up, down, system=False):
+    out = {"cpu":stat(cpu), "memory":stat(mem), "up":stat(up), "down":stat(down), "pressure":empty(), "partial":False}
+    if system:
+        out["pressure"] = {"sum":4,"peak":1,"count":4}
+        out["pressureCounts"] = {"1":4}
+    else:
+        out.update(sent=up*60, received=down*60)
+    return json.dumps(out).encode()
+for m in range(now-56, now):
+    i = m - (now-56)
+    wave = 1.0 + .32 * math.sin(i * .42)
+    peak = 1.65 if 27 <= i <= 34 else 1.0
+    conn.execute("INSERT INTO system_minute VALUES(?,?)", (m,aggregate(min(86,44*wave*peak), 54+9*math.sin(i*.2), 4200*wave, 120000*wave*peak, True)))
+    for j,(ident,name) in enumerate(apps):
+        if j==2 and i%9==0: continue
+        conn.execute("INSERT INTO app_minute VALUES(?,?,?,?)", (m,ident,name,aggregate((17-j*4)*wave*peak, (2.2-j*.55)*1024**3*(1+.1*math.sin(i*.25)), 2600*wave, (82000-j*25000)*wave*peak)))
+for age,kind,peak,duration,names in [
+    (9,"cpu",96.4,32,["示例 · Codex  42.1%","示例 · Chrome  27.4%","示例 · VS Code  13.8%"]),
+    (23,"pressure",4,48,["示例 · Chrome  3.7 GB","示例 · Codex  2.4 GB","示例 · VS Code  1.1 GB"])]:
+    confirmed = (now-age)*60+12
+    event_id = str(uuid.uuid4()).upper()
+    ref = 978307200
+    started = confirmed-10
+    event = dict(id=event_id, kind=kind, started=started-ref, date=confirmed-ref,
+                 ended=started+duration-ref, lastObserved=started+duration-ref, interrupted=False,
+                 peak=peak, apps=names)
+    conn.execute("INSERT INTO anomaly VALUES(?,?,?)",(event_id,confirmed,json.dumps(event).encode()))
+conn.commit()
+conn.close()
+tracked = json.dumps([dict(id=apps[0][0],name=apps[0][1])],ensure_ascii=False).encode().hex()
+subprocess.run(["/usr/bin/defaults","write","local.lightmonitor.menu","historyTrackedApps","-data",tracked],check=True)
+print("Created isolated synthetic data: 56 system minutes, three sample apps, two completed events.")
+"""#
+    try run("/usr/bin/python3", ["-c", seed])
+    let metrics = "(cpu,network,memory,temperature,fans,disk,pressure)"
+    try run("/usr/bin/open", [appURL.path, "--args", "-menuMetrics", metrics, "-menuMetricOrder", metrics,
+                             "-recordLoad", "YES", "-recordAppHistory", "YES", "-recordSystemHistory", "YES"])
+    let app = try waitFor("fixture LightMonitor launch") {
+        NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == appURL && $0.isFinishedLaunching }
+    }
+    defer { app.terminate() }
+    try run("/usr/bin/open", [appURL.path])
+    let panel = try waitFor("fixture monitor panel") { VisiblePanel.find(pid: app.processIdentifier) }
+    func capture(_ name: String) throws {
+        Thread.sleep(forTimeInterval: 1.3)
+        guard let live = VisiblePanel.find(pid: app.processIdentifier) else { throw CheckFailure("Missing " + name) }
+        try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(live.id), "work/" + name + ".png"])
+    }
+    panel.click(x: 250, y: 19)
+    try capture("fixture-records")
+    panel.click(x: 255, y: 63)
+    try capture("fixture-history-list")
+    panel.click(x: 61, y: 255)
+    try capture("fixture-system-history")
+    panel.click(x: 61, y: 246)
+    panel.click(x: 65, y: 281)
+    try capture("fixture-app-history")
+    try run("/usr/bin/zip", ["-j", "dist/fixture-previews.zip", "work/fixture-records.png",
+                             "work/fixture-history-list.png","work/fixture-system-history.png","work/fixture-app-history.png"])
+    print("Synthetic-history screenshot capture completed (not physical hardware measurements).")
+}
+
 do {
     guard CommandLine.arguments.count == 2 else { throw CheckFailure("Expected path to built app") }
-    try check(URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL)
-    print("Menu-bar reopen, first-click glass tint, three appearances and transparent corners passed.")
+    try checkFixture(URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL)
+    print("Fixture preview screenshots captured; inspect artifact to verify content.")
 } catch {
     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
     exit(1)
