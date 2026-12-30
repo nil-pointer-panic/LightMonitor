@@ -54,7 +54,7 @@ struct VisiblePanel {
         Thread.sleep(forTimeInterval: 0.4)
     }
 
-    func checkCornersAndReadColors() throws -> (surface: CGFloat, memoryTab: CGFloat, pin: CGFloat) {
+    func checkCornersAndReadColors() throws -> (surface: CGFloat, cpuTab: CGFloat, memoryTab: CGFloat, pin: CGFloat) {
         let png = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: png) }
         try run("/usr/sbin/screencapture", ["-x", "-o", "-l" + String(id), png.path])
@@ -69,16 +69,21 @@ struct VisiblePanel {
                 }
             }
         }
-        func green(x: CGFloat, y: CGFloat) throws -> CGFloat {
+        func pixel(x: CGFloat, y: CGFloat) throws -> NSColor {
             let px = Int(x * CGFloat(w) / frame.width)
             let py = Int(y * CGFloat(h) / frame.height)
             guard let color = image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else {
                 throw CheckFailure("Could not read panel color at (\(x), \(y))")
             }
-            return color.greenComponent
+            return color
         }
-        // Empty header space and the left padding inside the memory segment.
-        return try (green(x: 129, y: 19), green(x: 64, y: 266), green(x: 308, y: 12))
+        // Sample the padding so the text, outline and corner radius don't affect the tint.
+        func blueTint(_ x: CGFloat) throws -> CGFloat {
+            let color = try pixel(x: x, y: 266)
+            return color.blueComponent - color.redComponent
+        }
+        return try (pixel(x: 129, y: 19).greenComponent, blueTint(20), blueTint(64),
+                    pixel(x: 308, y: 12).greenComponent)
     }
 }
 
@@ -149,7 +154,10 @@ func check(_ appURL: URL) throws {
     let initial = try reopened.checkCornersAndReadColors()
     reopened.click(x: reopened.frame.width * 3 / 8, y: 84)
     let selected = try reopened.checkCornersAndReadColors()
-    guard abs(initial.memoryTab - selected.memoryTab) > 0.35 else {
+    print("CPU and memory tints before/after selection:", initial.cpuTab, initial.memoryTab,
+          selected.cpuTab, selected.memoryTab)
+    guard initial.cpuTab > initial.memoryTab + 0.055,
+          selected.memoryTab > selected.cpuTab + 0.055 else {
         throw CheckFailure("The first click did not switch from CPU to memory")
     }
     print("Header green channel before and after first selection: \(initial.surface), \(selected.surface)")
@@ -168,7 +176,11 @@ func check(_ appURL: URL) throws {
         if index < 2 { try capture(index == 0 ? "monitor-panel-dark" : "monitor-panel") }
         for x in [48, reopened.frame.width - 95] as [CGFloat] {
             reopened.click(x: x, y: reopened.frame.height - 17)
-            guard try (reopened.checkCornersAndReadColors().surface < 0.5) == expectedDark else {
+            let colors = try reopened.checkCornersAndReadColors()
+            guard colors.cpuTab > colors.memoryTab + 0.055 else {
+                throw CheckFailure("Missing blue selection after appearance switch")
+            }
+            guard (colors.surface < 0.5) == expectedDark else {
                 throw CheckFailure("Appearance mismatch after theme and footer clicks")
             }
         }
@@ -218,9 +230,13 @@ func check(_ appURL: URL) throws {
     final.click(x: 28, y: 99)
     _ = try waitFor("nettop exit on disable") { children(pid).isEmpty ? true : nil }
     print("Pin, unpin, shared traffic session and child teardown passed.")
+    final.click(x: 50, y: 19)
+    final.click(x: 284, y: 19)
+    final.click(x: 329, y: 63) // Restore the standard preset on the disposable runner.
+    try capture("menu-settings")
     if FileManager.default.fileExists(atPath: "dist") {
         try run("/usr/bin/zip", ["-j", "dist/panel-previews.zip", "work/monitor-panel.png",
-                                "work/monitor-panel-dark.png", "work/network.png", "work/records.png"])
+                                "work/monitor-panel-dark.png", "work/network.png", "work/records.png", "work/menu-settings.png"])
     }
 }
 

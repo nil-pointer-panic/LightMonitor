@@ -179,8 +179,15 @@ private struct SegmentButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(selected ? palette.onAccent : palette.foreground)
-            .background(selected ? palette.foreground : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(selected ? palette.cardAccent : palette.foreground)
+            .background(selected ? palette.cardFill(selected: true) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(palette.cardAccent.opacity(0.32), lineWidth: 0.75)
+                        .allowsHitTesting(false)
+                }
+            }
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
