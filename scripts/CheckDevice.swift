@@ -27,6 +27,17 @@ func checkDevice() throws {
     let large = DriveHealth(disk: "test", bytes: log)!
     precondition(large.celsius == nil && large.writtenTB! > 9e12)
 
+    for (delay, expected) in [(ReadBudget.graphics, 15), (ReadBudget.battery, 3), (ReadBudget.storage, 1)] {
+        var cadence = ReadBudget()
+        var reads = 0
+        for t in stride(from: 0, to: 120, by: 2) {
+            if cadence.begin(Double(t), visible: t < 60) {
+                reads += 1
+                cadence.finish(Double(t), after: delay)
+            }
+        }
+        precondition(reads == expected)
+    }
     var budget = ReadBudget()
     precondition(!budget.begin(0, visible: false))
     precondition(budget.begin(0, visible: true) && !budget.begin(1, visible: true))
@@ -56,11 +67,20 @@ func checkDevice() throws {
     guard ProbeResult.parse(text, status: local.terminationStatus)?.received == 5 else {
         fatalError("Loopback check failed: \(local.terminationStatus) \(text)")
     }
-    let cancelled = GatewayTest.process("127.0.0.1", output: Pipe())
-    try cancelled.run()
-    cancelled.terminate()
-    cancelled.waitUntilExit()
-    precondition(!cancelled.isRunning)
+    var child: Process?
+    let probe = GatewayTest(route: { ("test", "192.0.2.1") }, makeProcess: { _, pipe in
+        let process = GatewayTest.process("127.0.0.1", output: pipe)
+        child = process
+        return process
+    })
+    let snapshot = LinkDetails(primary: "test", addresses: [], gateway: "192.0.2.1", wifi: nil, ssid: nil, signal: nil)
+    probe.start(snapshot: snapshot) { _, _ in preconditionFailure("Cancelled probe published a stale result") }
+    guard let child, child.isRunning else { preconditionFailure("No loopback child") }
+    let start = ProcessInfo.processInfo.systemUptime
+    probe.cancel()
+    child.waitUntilExit()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    precondition(!child.isRunning && ProcessInfo.processInfo.systemUptime - start < 3)
     print("Hardware decoding, read budgets, loopback ping, cancellation and loss checks passed.")
     print("Runner availability: battery=\(BatteryReading.read() != nil), GPU=\(GraphicsLoad.read() != nil), NVMe count=\(DriveHealth.read().count), primary interface=\(LinkDetails.read(includeName: false).primary != nil)")
 }

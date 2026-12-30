@@ -5,6 +5,10 @@ import CoreLocation
 enum DeviceTab { case hardware, network }
 
 struct ReadBudget {
+    // Two-second scheduler with leeway. Avoid skipping an interval on an early tick.
+    static let graphics: TimeInterval = 3.6
+    static let battery: TimeInterval = 19.6
+    static let storage: TimeInterval = 300
     private var due = -Double.infinity
     private var busy = false
 
@@ -33,6 +37,12 @@ final class DeviceModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var message = ""
     @Published private(set) var testing = false
     @Published private(set) var locationDenied = false
+    // Count sleep as elapsed time so yesterday's charge and temperature expire on wake.
+    private let origin = ContinuousClock.now
+    private var elapsed: TimeInterval {
+        let parts = origin.duration(to: .now).components
+        return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+    }
     private var gpuBudget = ReadBudget()
     private var batteryBudget = ReadBudget()
     private var driveBudget = ReadBudget()
@@ -71,13 +81,13 @@ final class DeviceModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     func tick() {
         guard active && tab == .hardware else { return }
         let id = generation
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = elapsed
         if gpuBudget.begin(now, visible: active) {
             DispatchQueue.global(qos: .utility).async {
                 let value = GraphicsLoad.read()
                 let stamp = Date.timeIntervalSinceReferenceDate
                 DispatchQueue.main.async {
-                    self.gpuBudget.finish(now, after: value == nil ? 30 : 1.6)
+                    self.gpuBudget.finish(now, after: value == nil ? 30 : ReadBudget.graphics)
                     guard self.generation == id else { return }
                     self.gpu.append(value, at: stamp)
                 }
@@ -87,7 +97,7 @@ final class DeviceModel: NSObject, ObservableObject, CLLocationManagerDelegate {
             DispatchQueue.global(qos: .utility).async {
                 let result = BatteryReading.read()
                 DispatchQueue.main.async {
-                    self.batteryBudget.finish(now, after: result == nil ? 60 : 9.7)
+                    self.batteryBudget.finish(now, after: result == nil ? 60 : ReadBudget.battery)
                     self.battery = result
                     self.batteryChecked = true
                 }
@@ -97,7 +107,7 @@ final class DeviceModel: NSObject, ObservableObject, CLLocationManagerDelegate {
             DispatchQueue.global(qos: .utility).async {
                 let result = DriveHealth.read()
                 DispatchQueue.main.async {
-                    self.driveBudget.finish(ProcessInfo.processInfo.systemUptime, after: 300)
+                    self.driveBudget.finish(self.elapsed, after: ReadBudget.storage)
                     self.drives = result
                     self.driveDate = Date()
                 }
@@ -115,7 +125,7 @@ final class DeviceModel: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         guard active && tab == .network else { return }
-        if manager.authorizationStatus == .authorizedAlways || link != nil { refreshLink() }
+        refreshLink()
     }
 
     func refreshLink() {

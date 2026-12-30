@@ -84,6 +84,14 @@ final class GatewayTest {
     }
 
     private var running: Process?
+    private let route: () -> (String?, String?)
+    private let makeProcess: (String, Pipe) -> Process
+
+    init(route: @escaping () -> (String?, String?) = LinkDetails.route,
+         makeProcess: @escaping (String, Pipe) -> Process = GatewayTest.process) {
+        self.route = route
+        self.makeProcess = makeProcess
+    }
 
     func cancel() {
         let task = running
@@ -93,13 +101,14 @@ final class GatewayTest {
 
     func start(snapshot: LinkDetails, completion: @escaping (ProbeResult?, Bool) -> Void) {
         guard running == nil, let ip = snapshot.gateway, Self.validAddress(ip),
-              LinkDetails.route() == (snapshot.primary, ip) else { completion(nil, true); return }
+              route() == (snapshot.primary, ip) else { completion(nil, true); return }
         let pipe = Pipe()
-        let task = Self.process(ip, output: pipe)
+        let task = makeProcess(ip, pipe)
+        let currentRoute = route
         task.terminationHandler = { [weak self] finished in
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             let result = ProbeResult.parse(String(decoding: data, as: UTF8.self), status: finished.terminationStatus)
-            let changed = LinkDetails.route() != (snapshot.primary, ip)
+            let changed = currentRoute() != (snapshot.primary, ip)
             DispatchQueue.main.async {
                 guard let self, self.running === finished else { return }
                 self.running = nil
