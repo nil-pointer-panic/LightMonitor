@@ -200,6 +200,7 @@ extension AppUsage {
 struct ApplicationDetails: View {
     let app: AppUsage
     let palette: PanelPalette
+    @ObservedObject var state: PanelState
     @State private var target: NSRunningApplication?
     @State private var confirming = false
     @State private var message = ""
@@ -246,6 +247,9 @@ struct ApplicationDetails: View {
                     Text("应用已退出、受保护或无法唯一识别，仅显示采样信息。").font(.caption).foregroundStyle(palette.quiet)
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(palette.controlAccent) }
+                Divider()
+                Text("应用历史").font(.headline)
+                AppHistoryDetail(state: state, app: HistoryApp(app), palette: palette)
                 Divider()
                 Text("进程快照").font(.headline)
                 ForEach(app.processes.sorted { $0.bytes > $1.bytes }) { process in

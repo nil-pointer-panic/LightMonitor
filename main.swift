@@ -59,6 +59,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var trafficMonitor: AppTrafficMonitor?
     private var collectTraffic = false
     private var recordLoad = false
+    private var recordAppHistory = false
+    private var accumulator = HistoryAccumulator()
+    private var lastAppHistoryScan: TimeInterval?
+    private var skipHistoryTrafficPartial = false
+    private lazy var historyStore = HistoryStore { [weak self] failed in self?.state.historyFailed = failed }
     private var ledger = TrafficLedger()
     private var recorder = LoadRecorder()
     private var incidentUsage = AppUsageSampler()
@@ -118,6 +123,32 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         collectTraffic = state.collectTraffic
         recordLoad = state.recordLoad
+        recordAppHistory = state.recordAppHistory
+        accumulator.tracked = Set(state.historyTracked.map(\.id))
+        _ = historyStore // initialize on main before sampling starts
+        state.configureAppHistory = { [weak self] enabled, tracked in
+            guard let self else { return }
+            self.queue.async {
+                if self.recordAppHistory != enabled {
+                    if !enabled, let bucket = self.accumulator.flush() { self.historyStore.save(bucket) }
+                    self.recordAppHistory = enabled
+                    self.lastAppHistoryScan = nil
+                    self.skipHistoryTrafficPartial = enabled && self.trafficMonitor != nil
+                }
+                self.accumulator.tracked = Set(tracked.map(\.id))
+                self.updateTimers()
+            }
+        }
+        state.loadHistoryApps = { [weak self] reply in self?.historyStore.apps(reply) }
+        state.loadHistoryPoints = { [weak self] app, minutes, reply in self?.historyStore.points(app: app, minutes: minutes, reply) }
+        state.retryHistory = { [weak self] in self?.historyStore.retry() }
+        state.clearAppHistory = { [weak self] reply in
+            guard let self else { return }
+            self.queue.async {
+                self.accumulator.discard()
+                self.historyStore.clear(events: false, completion: reply)
+            }
+        }
         state.configureRecords = { [weak self] traffic, load in
             guard let self else { return }
             defaults.set(traffic, forKey: "collectTraffic")
@@ -131,6 +162,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if self.recordLoad != load {
                     self.recordLoad = load
                     self.recorder.reset()
+                    self.persistEvents()
                     self.incidentUsage = AppUsageSampler()
                 }
                 self.updateTimers()
@@ -146,6 +178,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 } else {
                     self.recorder = LoadRecorder()
                     self.incidentUsage = AppUsageSampler()
+                    self.historyStore.clear(events: true) { success in
+                        if success { self.state.storedEvents = [] }
+                    }
                 }
                 self.publishRecords()
             }
@@ -191,7 +226,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
         }
-        let background = detailsOpen || backgroundTrend || recordLoad || collectTraffic || menu.items.contains { $0 != .network && $0 != .disk }
+        let background = detailsOpen || backgroundTrend || recordLoad || collectTraffic || recordAppHistory || menu.items.contains { $0 != .network && $0 != .disk }
         if background != backgroundTimerRunning {
             backgroundTimerRunning = background
             if background {
@@ -215,7 +250,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         state.device.close()
-        queue.sync { trafficMonitor?.stop() }
+        queue.sync {
+            trafficMonitor?.stop()
+            recorder.reset()
+            persistEvents()
+            if let bucket = accumulator.flush() { historyStore.save(bucket) }
+        }
+        historyStore.finish()
     }
 
     private func showStatus() {
@@ -301,11 +342,34 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         demand = requested
         // Returning to the overview needs a new baseline, not a rate averaged over a pause.
         if requested == .none || requested == .records { diskActivity = DiskActivitySampler() }
-        appUsage = AppUsageSampler()
+        if !recordAppHistory { appUsage = AppUsageSampler() }
         cpuRankingSampledAt = nil
         hasCPUBaseline = false
         updateTraffic()
-        if requested == .records { publishRecords() }
+        if requested == .records { publishRecords(); refreshStoredEvents() }
+    }
+
+    private func refreshStoredEvents() {
+        historyStore.events { [weak self] rows in self?.state.storedEvents = rows }
+    }
+
+    private func persistEvents() {
+        let changes = recorder.drainChanges()
+        guard !changes.isEmpty else { return }
+        historyStore.saveEvents(changes)
+        if demand == .records { refreshStoredEvents() }
+    }
+
+    private func advanceHistory(_ time: TimeInterval) {
+        guard recordAppHistory else { return }
+        if let bucket = accumulator.advance(at: Date(timeIntervalSinceReferenceDate: time)) { historyStore.save(bucket) }
+    }
+
+    private func recordApps(_ rows: [AppUsage], time: TimeInterval) {
+        guard recordAppHistory else { return }
+        advanceHistory(time)
+        accumulator.recordApps(rows)
+        lastAppHistoryScan = time
     }
 
     private func publishRecords() {
@@ -340,6 +404,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard now >= retryAfter else { return }
         lastTraffic = now
+        skipHistoryTrafficPartial = false
         ledger.skipPartial = false // fresh sessions already drop their cumulative first report
         let monitor = AppTrafficMonitor(queue: queue) { [weak self] report in
             guard let self else { return }
@@ -352,8 +417,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.state.trafficFailed = true
                     self.state.traffic = .unavailable
                 }
-            } else if case .ready(let rows) = report, self.collectTraffic {
-                self.ledger.add(rows)
+            } else if case .ready(let rows) = report {
+                if self.collectTraffic { self.ledger.add(rows) }
+                if self.recordAppHistory {
+                    if self.skipHistoryTrafficPartial { self.skipHistoryTrafficPartial = false }
+                    else {
+                        self.advanceHistory(Date.timeIntervalSinceReferenceDate)
+                        self.accumulator.recordTraffic(rows)
+                    }
+                }
             }
             if self.demand == .records { self.publishRecords() }
             guard self.demand == .network else { return }
@@ -386,6 +458,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             sampleCPURanking()
         case .memory:
             let apps = appUsage.read(cpuRanking: false)
+            recordApps(apps, time: Date.timeIntervalSinceReferenceDate)
             DispatchQueue.main.async {
                 guard self.panel.isVisible, self.state.detailDemand == .memory else { return }
                 self.state.memoryApps = apps
@@ -398,7 +471,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func sampleCPURanking() {
         let now = ProcessInfo.processInfo.systemUptime
         if let previous = cpuRankingSampledAt, now - previous < cpuRankingInterval { return }
-        let apps = appUsage.read(cpuRanking: true)
+        let rows = appUsage.read(cpuRanking: false)
+        recordApps(rows, time: Date.timeIntervalSinceReferenceDate)
+        let apps = AppUsageSampler.rankedApps(rows, cpuRanking: true)
         // Establish a baseline on one regular tick and publish on the next.
         guard hasCPUBaseline else { hasCPUBaseline = true; return }
         cpuRankingSampledAt = now
@@ -437,16 +512,35 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if memoryDue { latest.memory = MemoryUsage.read(includeSwap: detailsOpen) }
             if collectTraffic || demand == .network { updateTraffic() }
             if recordLoad {
+                var observed: [AppUsage]?
                 let changed = recorder.sample(cpu: latest.cpu, pressure: latest.pressure, at: time) {
-                    self.incidentUsage.read(cpuRanking: false)
+                    let rows = self.incidentUsage.read(cpuRanking: false)
+                    observed = rows
+                    return rows
                 }
-                if changed { publishRecords() }
+                if let observed, recordAppHistory { recordApps(observed, time: time) }
+                if changed { persistEvents(); publishRecords() }
             }
         }
         if temperature || fans {
             let observed = Hardware.read(temperature: temperature, fans: fans)
             latest.hardware = Hardware(temperature: temperature ? observed.temperature : latest.hardware?.temperature,
                                        fans: fans ? observed.fans : latest.hardware?.fans, chip: observed.chip)
+        }
+        if recordAppHistory {
+            advanceHistory(time)
+            if ordinaryTrend {
+                accumulator.recordSystem(cpu: cpuDue ? latest.cpu : nil,
+                                         memory: memoryDue ? latest.memory?.percent : nil,
+                                         pressure: metricsDue && latest.pressure != .unknown ? Double(latest.pressure.rawValue) : nil,
+                                         rate: networkDue ? rate : nil)
+            }
+            // Foreground rankings already supply full scans; no extra scan there.
+            if metricsDue && !(detailsOpen && (demand == .cpu || demand == .memory)) &&
+                (lastAppHistoryScan.map { time - $0 >= 15 || time < $0 } ?? true) {
+                let rows = appUsage.read(cpuRanking: false)
+                recordApps(rows, time: time)
+            }
         }
         let metrics = latest
         DispatchQueue.main.async {

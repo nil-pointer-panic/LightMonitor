@@ -41,7 +41,39 @@ final class PanelState: ObservableObject {
     @Published var trafficFailed = false
     @Published var totals: [TrafficTotal] = []
     @Published var events: [LoadEvent] = []
-    @Published var showTotals = false
+    @Published var recordTab: RecordTab = .anomaly
+    var showTotals: Bool {
+        get { recordTab == .traffic }
+        set { recordTab = newValue ? .traffic : .anomaly }
+    }
+    @Published var storedEvents: [LoadEvent] = []
+    var displayedEvents: [LoadEvent] {
+        var merged = Dictionary(uniqueKeysWithValues: storedEvents.map { ($0.id, $0) })
+        for event in events { merged[event.id] = event }
+        return Array(merged.values.sorted { $0.date > $1.date }.prefix(1000))
+    }
+    @Published var historyFailed = false
+    @Published var recordAppHistory = UserDefaults.standard.bool(forKey: "recordAppHistory") {
+        didSet {
+            UserDefaults.standard.set(recordAppHistory, forKey: "recordAppHistory")
+            configureAppHistory?(recordAppHistory, historyTracked)
+        }
+    }
+    @Published var historyTracked = HistoryApp.loadTracked() {
+        didSet {
+            if let data = try? JSONEncoder().encode(historyTracked) { UserDefaults.standard.set(data, forKey: "historyTrackedApps") }
+            configureAppHistory?(recordAppHistory, historyTracked)
+        }
+    }
+    func toggleHistoryTrack(_ app: HistoryApp) {
+        if historyTracked.contains(where: { $0.id == app.id }) { historyTracked.removeAll { $0.id == app.id } }
+        else if historyTracked.count < 10 { historyTracked.append(app) }
+    }
+    var configureAppHistory: ((Bool, [HistoryApp]) -> Void)?
+    var loadHistoryApps: ((@escaping ([HistoryApp]) -> Void) -> Void)?
+    var loadHistoryPoints: ((HistoryApp, Int, @escaping ([HistoryPoint]) -> Void) -> Void)?
+    var clearAppHistory: ((@escaping (Bool) -> Void) -> Void)?
+    var retryHistory: (() -> Void)?
     var configureRecords: ((Bool, Bool) -> Void)?
     var clearRecords: ((Bool) -> Void)?
     @Published var scrollSession: UInt = 0
@@ -547,7 +579,7 @@ struct MonitorPanel: View {
                     } else if state.page == .menu {
                         MenuEditor(state: state, palette: palette)
                     } else if state.page == .application, let app = state.selectedApp {
-                        ApplicationDetails(app: app, palette: palette)
+                        ApplicationDetails(app: app, palette: palette, state: state)
                     } else {
                         ResiduePanel(state: state, palette: palette)
                     }

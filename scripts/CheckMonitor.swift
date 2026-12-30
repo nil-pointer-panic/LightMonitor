@@ -38,6 +38,7 @@ struct MonitorChecks {
         checkCardOrder()
         checkTraffic()
         checkHistory()
+        try checkPersistentHistory()
         try checkResidueMatches()
         try checkWatcher()
     }

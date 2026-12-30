@@ -56,7 +56,16 @@ struct HistoryStats: Codable {
 struct HistoryAggregate: Codable {
     var cpu = HistoryStats()
     var memory = HistoryStats() // application physical footprint bytes; system memory uses %
-    var pressure = HistoryStats() // observed pressure level (system only)
+    var pressure = HistoryStats() // retained peak and count only; not a numeric utilization rate
+    private(set) var pressureCounts: [String: Int]? // categories, not a pressure average
+    var partial = false // candidate trimming or attribution coverage limited
+    mutating func addPressure(_ level: Double?) {
+        guard let level, [1.0, 2.0, 4.0].contains(level) else { return }
+        pressure.add(level)
+        var counts = pressureCounts ?? [:]
+        counts[String(Int(level)), default: 0] += 1
+        pressureCounts = counts
+    }
     var up = HistoryStats()
     var down = HistoryStats()
     private(set) var sent: Double?
@@ -69,6 +78,12 @@ struct HistoryAggregate: Codable {
     }
     mutating func merge(_ other: Self) {
         cpu.merge(other.cpu); memory.merge(other.memory); pressure.merge(other.pressure)
+        if let counts = other.pressureCounts {
+            var combined = pressureCounts ?? [:]
+            for (key, count) in counts { combined[key, default: 0] += count }
+            pressureCounts = combined
+        }
+        partial = partial || other.partial
         up.merge(other.up); down.merge(other.down)
         if let value = other.sent { sent = (sent ?? 0) + value }
         if let value = other.received { received = (received ?? 0) + value }
@@ -82,6 +97,7 @@ struct HistoryAppRow: Codable {
 }
 
 struct HistoryMinute: Codable {
+    var batchID = UUID()
     let minute: Int64 // UTC unix minute
     var system: HistoryAggregate?
     let apps: [HistoryAppRow]
@@ -104,14 +120,16 @@ struct HistoryAccumulator {
     private var minute: Int64?
     private var rows: [String: HistoryAppRow] = [:]
     private var system = HistoryAggregate()
+    private var trimmed = false
+    private var minuteTracked: Set<String> = []
     var tracked: Set<String> = []
 
     mutating func advance(at date: Date) -> HistoryMinute? {
         let next = Int64(floor(date.timeIntervalSince1970 / 60))
-        guard let minute else { self.minute = next; return nil }
+        guard let minute else { self.minute = next; minuteTracked = tracked; return nil }
         guard next != minute else { return nil }
         let result = flush()
-        self.minute = next
+        self.minute = next; minuteTracked = tracked
         return result
     }
 
@@ -119,7 +137,7 @@ struct HistoryAccumulator {
                                rate: Rate? = nil) {
         system.cpu.add(cpu)
         system.memory.add(memory)
-        system.pressure.add(pressure)
+        system.addPressure(pressure)
         system.up.add(rate?.up)
         system.down.add(rate?.down)
     }
@@ -163,7 +181,8 @@ struct HistoryAccumulator {
 
     private mutating func trimCandidates() {
         guard rows.count > Self.candidateLimit else { return }
-        let protected = Self.topIDs(rows).union(tracked)
+        trimmed = true
+        let protected = Self.topIDs(rows).union(minuteTracked)
         // Stable deterministic fill; protected per-metric leaders never evicted.
         let spare = rows.keys.filter { !protected.contains($0) }.sorted()
         let keep = protected.union(spare.prefix(max(0, Self.candidateLimit - protected.count)))
@@ -172,9 +191,14 @@ struct HistoryAccumulator {
 
     mutating func flush() -> HistoryMinute? {
         guard let date = minute else { return nil }
+        let selected = Self.select(rows, tracked: minuteTracked).map { row -> HistoryAppRow in
+            var updated = row
+            updated.values.partial = updated.values.partial || trimmed
+            return updated
+        }
         let result = HistoryMinute(minute: date, system: system.observed ? system : nil,
-                                   apps: Self.select(rows, tracked: tracked), trackedIDs: tracked)
-        minute = nil; rows.removeAll(keepingCapacity: true); system = HistoryAggregate()
+                                   apps: selected, trackedIDs: minuteTracked)
+        minute = nil; rows.removeAll(keepingCapacity: true); system = HistoryAggregate(); trimmed = false
         return result.system != nil || !result.apps.isEmpty ? result : nil
     }
 
@@ -188,6 +212,6 @@ struct HistoryAccumulator {
     }
 
     mutating func discard() {
-        minute = nil; rows.removeAll(keepingCapacity: true); system = HistoryAggregate()
+        minute = nil; rows.removeAll(keepingCapacity: true); system = HistoryAggregate(); trimmed = false
     }
 }

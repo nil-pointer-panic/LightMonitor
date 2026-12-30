@@ -44,6 +44,7 @@ final class HistoryDatabase {
                     try execute("CREATE TABLE IF NOT EXISTS system_minute(minute INTEGER PRIMARY KEY, payload BLOB NOT NULL)")
                     try execute("CREATE TABLE IF NOT EXISTS anomaly(id TEXT PRIMARY KEY, confirmed REAL NOT NULL, payload BLOB NOT NULL)")
                     try execute("CREATE INDEX IF NOT EXISTS anomaly_time ON anomaly(confirmed)")
+                    try execute("CREATE TABLE IF NOT EXISTS history_batch(id TEXT PRIMARY KEY,minute INTEGER NOT NULL)")
                     try execute("PRAGMA user_version=1")
                 }
             }
@@ -51,6 +52,10 @@ final class HistoryDatabase {
             // Leave room for transaction journal and small metadata. Actual file
             // + sidecars are also checked; this is a target, not a hard FS quota.
             try execute("PRAGMA max_page_count=\((40 * 1024 * 1024) / pageSize)")
+            // Existing unfinished events are from a previous process. Never
+            // infer a recovery or extend their duration beyond the last observation.
+            try closeUnfinished()
+            try prune(now: Int64(floor(Date().timeIntervalSince1970 / 60)))
         } catch {
             sqlite3_close(db); db = nil
             throw error
@@ -112,6 +117,7 @@ final class HistoryDatabase {
         let cutoff = now - Self.retentionMinutes + 1
         try transaction {
             try execute("DELETE FROM app_minute WHERE minute < \(cutoff)")
+            try execute("DELETE FROM history_batch WHERE minute < \(cutoff)")
             try execute("DELETE FROM system_minute WHERE minute < \(cutoff)")
             try execute("DELETE FROM anomaly WHERE confirmed < \(cutoff * 60)")
             try execute("DELETE FROM anomaly WHERE id IN (SELECT id FROM anomaly ORDER BY confirmed DESC, id LIMIT -1 OFFSET 1000)")
@@ -119,7 +125,10 @@ final class HistoryDatabase {
                 // Never delete the whole history to recover from pressure. Remove
                 // the oldest minute groups; release unused free pages in batches.
                 try execute("DELETE FROM app_minute WHERE minute IN (SELECT DISTINCT minute FROM app_minute ORDER BY minute LIMIT 240)")
-                try execute("DELETE FROM system_minute WHERE minute IN (SELECT minute FROM system_minute ORDER BY minute LIMIT 240)")
+                // Prefer retaining system aggregates under app-history pressure.
+                if try scalar("SELECT COUNT(*) FROM app_minute") == 0 {
+                    try execute("DELETE FROM system_minute WHERE minute IN (SELECT minute FROM system_minute ORDER BY minute LIMIT 240)")
+                }
             }
         }
         try execute("PRAGMA incremental_vacuum(128)")
@@ -136,13 +145,21 @@ final class HistoryDatabase {
             try prune(now: now, aggressive: true)
             try transaction(work)
         }
-        if diskBytes() > Self.targetBytes { try prune(now: now, aggressive: true) }
-        guard diskBytes() <= Self.targetBytes else { throw HistoryFailure.capacity }
+        // A committed batch must not be presented as an uncommitted transaction.
+        // Space maintenance runs before the next write.
     }
 
     func save(_ bucket: HistoryMinute, now: Int64) throws {
         guard bucket.minute >= now - Self.retentionMinutes + 1, bucket.minute <= now else { return }
         try prepareWrite(now: now) {
+            var duplicate = false
+            try statement("INSERT OR IGNORE INTO history_batch VALUES(?,?)") { stmt in
+                try bind(bucket.batchID.uuidString, at: 1, to: stmt)
+                try check(sqlite3_bind_int64(stmt, 2, bucket.minute))
+                try done(stmt)
+                duplicate = sqlite3_changes(db) == 0
+            }
+            guard !duplicate else { return }
             // Merge partial minute observations across quit/reopen rather than
             // overwrite genuine earlier samples. Re-rank and bound the union.
             var merged: [String: HistoryAppRow] = [:]
@@ -198,7 +215,7 @@ final class HistoryDatabase {
             try statement("INSERT OR REPLACE INTO anomaly VALUES(?,?,?)") { stmt in
                 for event in events {
                     let seconds = event.date.timeIntervalSince1970
-                    guard seconds >= Double((now - Self.retentionMinutes + 1) * 60) else { continue }
+                    guard seconds >= Double((now - Self.retentionMinutes + 1) * 60), seconds < Double((now + 1) * 60) else { continue }
                     try bind(event.id.uuidString, at: 1, to: stmt)
                     try check(sqlite3_bind_double(stmt, 2, seconds))
                     try bind(event, blob: 3, to: stmt)
@@ -210,8 +227,30 @@ final class HistoryDatabase {
             try execute("DELETE FROM anomaly WHERE id IN (SELECT id FROM anomaly ORDER BY confirmed DESC, id LIMIT -1 OFFSET 1000)")
         }
     }
+    private func closeUnfinished() throws {
+        var unfinished: [LoadEvent] = []
+        try statement("SELECT payload FROM anomaly ORDER BY confirmed DESC LIMIT 1000") { stmt in
+            var rc = sqlite3_step(stmt)
+            while rc == SQLITE_ROW {
+                var event = try decode(LoadEvent.self, column: 0, stmt: stmt)
+                if event.ended == nil {
+                    event.ended = event.lastObserved ?? event.date
+                    event.interrupted = true
+                    unfinished.append(event)
+                }
+                rc = sqlite3_step(stmt)
+            }
+            guard rc == SQLITE_DONE else { throw HistoryFailure.sqlite(rc) }
+        }
+        if !unfinished.isEmpty { try saveEvents(unfinished, now: Int64(floor(Date().timeIntervalSince1970 / 60))) }
+    }
+    private func pruneForRead(_ now: Int64) throws {
+        if lastPruned == nil || now - lastPruned! >= 60 || now < lastPruned! { try prune(now: now) }
+    }
+    func verify() throws { _ = try scalar("SELECT COUNT(*) FROM anomaly"); guard diskBytes() <= Self.targetBytes else { throw HistoryFailure.capacity } }
     func events(now: Int64) throws -> [LoadEvent] {
-        try statement("SELECT payload FROM anomaly WHERE confirmed >= ? AND confirmed < ? ORDER BY confirmed DESC, id LIMIT 1000") { stmt in
+        try pruneForRead(now)
+        return try statement("SELECT payload FROM anomaly WHERE confirmed >= ? AND confirmed < ? ORDER BY confirmed DESC, id LIMIT 1000") { stmt in
             try check(sqlite3_bind_int64(stmt, 1, (now - Self.retentionMinutes + 1) * 60))
             try check(sqlite3_bind_int64(stmt, 2, (now + 1) * 60))
             var result: [LoadEvent] = []
@@ -222,7 +261,8 @@ final class HistoryDatabase {
         }
     }
     func apps(now: Int64) throws -> [HistoryApp] {
-        try statement("""
+        try pruneForRead(now)
+        return try statement("""
             SELECT app_id, display_name FROM app_minute WHERE minute BETWEEN ? AND ?
             GROUP BY app_id ORDER BY MAX(minute) DESC, app_id LIMIT 200
             """) { stmt in
@@ -241,7 +281,8 @@ final class HistoryDatabase {
         }
     }
     func points(appID: String, now: Int64, minutes: Int) throws -> [HistoryPoint] {
-        try statement("SELECT minute,payload FROM app_minute WHERE app_id=? AND minute BETWEEN ? AND ? ORDER BY minute LIMIT 10080") { stmt in
+        try pruneForRead(now)
+        return try statement("SELECT minute,payload FROM app_minute WHERE app_id=? AND minute BETWEEN ? AND ? ORDER BY minute LIMIT 10080") { stmt in
             try bind(appID, at: 1, to: stmt)
             try check(sqlite3_bind_int64(stmt, 2, now - Int64(max(1, min(10080, minutes))) + 1))
             try check(sqlite3_bind_int64(stmt, 3, now))
@@ -259,7 +300,7 @@ final class HistoryDatabase {
     func clear(events: Bool) throws {
         try transaction {
             if events { try execute("DELETE FROM anomaly") }
-            else { try execute("DELETE FROM app_minute"); try execute("DELETE FROM system_minute") }
+            else { try execute("DELETE FROM app_minute"); try execute("DELETE FROM system_minute"); try execute("DELETE FROM history_batch") }
         }
         try execute("PRAGMA incremental_vacuum(128)")
     }
@@ -301,13 +342,23 @@ final class HistoryStore {
         guard !events.isEmpty else { return }
         write { db, now in try db.saveEvents(events, now: now) }
     }
-    func retry() { queue.async { self.paused = false; self.report(false) } }
+    func finish() {
+        let finished = DispatchSemaphore(value: 0)
+        queue.async { finished.signal() }
+        _ = finished.wait(timeout: .now() + .milliseconds(300))
+    }
+    func retry() {
+        queue.async {
+            do { try self.database(create: true)?.verify(); self.paused = false; self.report(false) }
+            catch { self.paused = true; self.report(true) }
+        }
+    }
     func events(_ reply: @escaping ([LoadEvent]) -> Void) {
         queue.async {
             do {
                 let rows = try self.database(create: false)?.events(now: self.now) ?? []
                 DispatchQueue.main.async { reply(rows) }
-            } catch { self.report(true) }
+            } catch { self.paused = true; self.report(true); DispatchQueue.main.async { reply([]) } }
         }
     }
     func apps(_ reply: @escaping ([HistoryApp]) -> Void) {
@@ -315,7 +366,7 @@ final class HistoryStore {
             do {
                 let rows = try self.database(create: false)?.apps(now: self.now) ?? []
                 DispatchQueue.main.async { reply(rows) }
-            } catch { self.report(true) }
+            } catch { self.paused = true; self.report(true); DispatchQueue.main.async { reply([]) } }
         }
     }
     func points(app: HistoryApp, minutes: Int, _ reply: @escaping ([HistoryPoint]) -> Void) {
@@ -323,7 +374,7 @@ final class HistoryStore {
             do {
                 let rows = try self.database(create: false)?.points(appID: app.id, now: self.now, minutes: minutes) ?? []
                 DispatchQueue.main.async { reply(rows) }
-            } catch { self.report(true); DispatchQueue.main.async { reply([]) } }
+            } catch { self.paused = true; self.report(true); DispatchQueue.main.async { reply([]) } }
         }
     }
     func clear(events: Bool, completion: @escaping (Bool) -> Void) {
