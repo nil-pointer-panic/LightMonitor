@@ -240,7 +240,10 @@ func check(_ appURL: URL) throws {
     let records = try waitFor("records window") { VisiblePanel.find(pid: pid) }
     records.click(x: 250, y: 19)
     try capture("records")
-    records.click(x: 222, y: 63)
+    records.click(x: 255, y: 63) // third segment: local history
+    try capture("history")
+    guard children(pid).isEmpty else { throw CheckFailure("History page launched nettop without opt-in") }
+    records.click(x: 191, y: 63) // middle segment: cumulative traffic
     records.click(x: 28, y: 99)
     let child = try waitFor("opt-in nettop") { children(pid).first }
     records.click(x: 52, y: 19)
@@ -264,7 +267,7 @@ func check(_ appURL: URL) throws {
     if FileManager.default.fileExists(atPath: "dist") {
         try run("/usr/bin/zip", ["-j", "dist/panel-previews.zip", "work/monitor-panel.png",
                                 "work/monitor-panel-dark.png", "work/network.png", "work/records.png", "work/menu-settings.png",
-                                "work/hardware.png", "work/hardware-dark.png"])
+                                "work/hardware.png", "work/hardware-dark.png", "work/history.png"])
     }
 }
 

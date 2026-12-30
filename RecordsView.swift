@@ -64,7 +64,7 @@ struct RecordsView: View {
                                     Text(event.date.formatted(.dateTime.month().day().hour().minute().second()))
                                         .foregroundStyle(palette.quiet)
                                 }
-                                Text("开始 " + event.started.formatted(.dateTime.hour().minute().second()) + " · " + (event.duration.map { "持续 \(Int($0)) 秒" } ?? "未确认结束") + (event.interrupted ? " · 采样中断" : ""))
+                                Text(eventTiming(event))
                                     .font(.caption).foregroundStyle(palette.quiet)
                                 Text(event.apps.isEmpty ? "暂无可归属的应用" : event.apps.joined(separator: "\n"))
                                     .lineSpacing(4).foregroundStyle(palette.quiet)
@@ -81,6 +81,13 @@ struct RecordsView: View {
             Button("取消", role: .cancel) {}
             Button("清空", role: .destructive) { state.clearRecords?(false) }
         } message: { Text("不会删除应用历史。此操作不可撤销。") }
+    }
+
+    private func eventTiming(_ event: LoadEvent) -> String {
+        let start = event.started.formatted(.dateTime.hour().minute().second())
+        let duration = event.duration.map { "约 \(Int($0)) 秒" } ?? "未确认结束"
+        let suffix = event.interrupted ? " · 采样中断" : ""
+        return "开始 \(start) · \(duration)" + suffix
     }
 
     private func empty(_ prompt: String) -> some View {
